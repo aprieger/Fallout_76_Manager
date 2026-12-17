@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "version": "illustrative-only",
+  "records": [
+    {"id":"demo:weapon","kind":"weapon","name":"Example weapon (synthetic)","stats":{"damage":20,"attacks_per_second":3,"$CAPACITY":25,"$APCost":8}},
+    {"id":"demo:armor","kind":"armor","name":"Example armor (synthetic)","stats":{"physical_resistance":30}},
+    {"id":"demo:pa","kind":"power_armor","name":"Example power armor (synthetic)","stats":{"physical_resistance":100}},
+    {"id":"demo:receiver","kind":"mod","name":"Example receiver (synthetic)","slot":"receiver","targets":["demo:weapon"],"effects":[{"stat":"damage","op":"multiply","value":1.1}]},
+    {"id":"demo:legendary","kind":"legendary","name":"Example legendary (synthetic)","slot":"1","targets":["demo:weapon"],"effects":[{"stat":"damage","op":"add","value":2}]}
+  ]
+}

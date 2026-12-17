@@ -1,0 +1,116 @@
+const $ = id => document.getElementById(id);
+const kinds = {weapon:'Weapons', armor:'Armor', power_armor:'Power armor'};
+let state = {inventory:[], catalog:[]}, kind = 'weapon', selected = null, request = 0;
+const fmt = n => Number.isFinite(Number(n)) ? Number(n).toLocaleString(undefined,{maximumFractionDigits:1}) : '—';
+const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects'};
+function el(tag, text, cls) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls;return n}
+function statRows(target, stats) {
+  target.replaceChildren();
+  for (const [key,value] of Object.entries(stats)) {
+    if (value===null || value==='' || key==='dps_estimated' || key==='DESC' || key==='legendaryMods' || key==='$wt' || key==='$WeightInStash' || key==='$val') continue;
+    if (key==='resistances' || key==='damage_types') {
+      const types={1:'Physical'};
+      for(const [type,v] of Object.entries(value)) {
+        const row=el('div',undefined,'stat');row.append(el('span',(key==='resistances'?'Resistance ':'Damage ')+(types[type]||'type '+type)),el('b',fmt(v)));target.append(row);
+      }
+      continue;
+    }
+    if(typeof value==='object')continue;
+    const row=el('div',undefined,'stat');row.append(el('span',labels[key]||key),el('b',typeof value==='number'?fmt(value):String(value).replace(/^\$/,'')));target.append(row);
+  }
+}
+function observed(item) {
+  const s={...item.stats};
+  if(item.kind==='weapon' && Number(s.fire_rate)>0) {s.dps=Number(s.damage)*Number(s.fire_rate)/10;s.dps_estimated=true}
+  if(item.kind!=='weapon')s.dr=Number(s.resistances?.['1']||0);
+  return s;
+}
+function rank(item) {const s=observed(item);return item.kind==='weapon'?s.dps:s.dr}
+function options(select, values, all) {
+  const previous=select.value;select.replaceChildren(new Option(all,''));
+  for(const v of values)select.add(new Option(v,v));
+  if(values.includes(previous))select.value=previous;
+}
+function refresh() {
+  options($('container'),[...new Set(state.inventory.map(i=>i.container))].sort(),'All containers');
+  options($('character'),[...new Set(state.inventory.map(i=>i.character))].sort(),'All characters');
+  render();
+  populateBases();
+  updateMods();
+}
+function populateBases(){
+  const old=$('base').value;
+  const term=$('baseSearch').value.toLowerCase();
+  $('base').replaceChildren(new Option('Select equipment',''));
+  for(const i of state.catalog.filter(x=>x.kind in kinds && x.name.toLowerCase().includes(term)))$('base').add(new Option(i.name+' · catalog', 'catalog:'+i.id));
+  for(const i of state.inventory.filter(x=>x.name.toLowerCase().includes(term)))$('base').add(new Option(i.name+' · inventory #'+i.id,'inventory:'+i.id));
+  if([...$('base').options].some(o=>o.value===old))$('base').value=old;
+}
+function render() {
+  $('tabs').replaceChildren();
+  for(const [k,label] of Object.entries(kinds)){
+    const b=el('button',label+'  '+state.inventory.filter(i=>i.kind===k).length,k===kind?'active':'');
+    b.onclick=()=>{kind=k;selected=null;render();$('detailTitle').textContent='Select an item';$('detailBody').textContent='Choose equipment to inspect its recorded stats.'};$('tabs').append(b);
+  }
+  $('rankHead').textContent=kind==='weapon'?'DPS ~':'Physical DR';
+  const term=$('search').value.toLowerCase(), container=$('container').value, character=$('character').value;
+  const items=state.inventory.filter(i=>i.kind===kind && i.name.toLowerCase().includes(term) && (!container||i.container===container) && (!character||i.character===character)).sort((a,b)=>(rank(b)||0)-(rank(a)||0)||a.name.localeCompare(b.name));
+  $('rows').replaceChildren();
+  for(const i of items){
+    const tr=el('tr',undefined,selected===i.id?'selected':'');
+    tr.tabIndex=0;tr.append(el('td',i.name),el('td',i.level||'—'),el('td',rank(i)==null?'—':fmt(rank(i))),el('td',i.container.replace('Inventory','')));
+    tr.onclick=()=>inspect(i);tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inspect(i)}};$('rows').append(tr);
+  }
+  $('count').textContent=items.length+' items · ranked by '+(kind==='weapon'?'estimated firing DPS (no reload) (reload excluded)':'physical resistance');
+}
+function inspect(i){
+  selected=i.id;render();$('detailTitle').textContent=i.name;
+  const body=$('detailBody');body.replaceChildren(el('p',i.character+' · '+i.container+' · Level '+i.level+' · '+i.stars+' stars'));
+  const stats=el('div');statRows(stats,observed(i));body.append(stats);
+  const use=el('button','Open in simulator');use.onclick=()=>{$('baseSearch').value='';populateBases();$('base').value='inventory:'+i.id;updateMods();document.querySelector('.simulator').scrollIntoView({behavior:'smooth'})};body.append(use);
+  const label=el('label','Equipment category '), select=el('select');
+  for(const [k,v] of Object.entries(kinds))select.add(new Option(v,k));select.value=i.kind;
+  select.onchange=async()=>{try{await post('/api/kind',{id:i.id,kind:select.value});await load();inspect(state.inventory.find(x=>x.id===i.id))}catch(e){notice(e.message)}};
+  label.append(select);body.append(label);
+}
+function baseRecord(){
+  const value=$('base').value;
+  if(value.startsWith('inventory:'))return state.inventory.find(i=>String(i.id)===value.slice(10));
+  if(value.startsWith('catalog:'))return state.catalog.find(i=>i.id===value.slice(8));
+}
+function updateMods(){
+  $('modFields').replaceChildren();
+  const base=baseRecord();
+  if(base && $('base').value.startsWith('catalog:')){
+    const slots=new Map();
+    for(const m of state.catalog.filter(m=>['mod','legendary'].includes(m.kind)&&m.targets?.includes(base.id))){
+      const key=m.kind+' / '+m.slot;if(!slots.has(key))slots.set(key,[]);slots.get(key).push(m);
+    }
+    for(const [slot,mods] of slots){
+      const label=el('label',slot), sel=el('select');sel.className='modSelect';sel.add(new Option('None',''));
+      for(const m of mods)sel.add(new Option(m.name,m.id));sel.onchange=project;label.append(sel);$('modFields').append(label);
+    }
+  } else if(base) $('modFields').append(el('p','Inventory stats already include installed effects. Select a catalog base to configure mods.'));
+  project();
+}
+async function project(){
+  const seq=++request, value=$('base').value, base=baseRecord(), out=$('projection');
+  if(!base){out.textContent='Select a base to view projected stats.';return}
+  try{
+    const res=await post('/api/simulate',{base:value.startsWith('catalog:')?value.slice(8):value,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean)});
+    if(seq!==request)return;
+    out.replaceChildren(el('h3','Projected stats'));const stats=el('div');statRows(stats,res.stats);out.append(stats);
+  }catch(e){if(seq===request)out.textContent=e.message}
+}
+async function post(url,data){
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j;
+}
+function notice(s){$('notice').textContent=s}
+async function load(){state=await (await fetch('/api/state')).json();refresh()}
+$('inventoryFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const r=await post('/api/inventory',{text:await f.text()});await load();notice('Imported '+r.count+' equipment entries. Previous inventory replaced.')}catch(err){notice(err.message)}e.target.value=''};
+$('catalogFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const r=await post('/api/catalog',JSON.parse(await f.text()));await load();notice('Upserted '+r.count+' catalog records.')}catch(err){notice(err.message)}e.target.value=''};
+for(const id of ['search','container','character'])$(id).oninput=render;
+$('base').onchange=updateMods;
+$('baseSearch').oninput=()=>{populateBases();updateMods()};
+load().catch(e=>notice(e.message));
