@@ -2,7 +2,7 @@
 import struct
 import zlib
 
-INTEREST = {b"WEAP", b"ARMO", b"OMOD", b"KYWD", b"COBJ", b"AVIF", b"STAT", b"GLOB", b"LGDI", b"FLST", b"DMGT"}
+INTEREST = {b"WEAP", b"ARMO", b"OMOD", b"KYWD", b"COBJ", b"AVIF", b"STAT", b"GLOB", b"LGDI", b"FLST", b"DMGT", b"CURV"}
 MAX_RECORD = 128 * 1024 * 1024
 
 def subrecords(data):

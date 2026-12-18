@@ -6,6 +6,10 @@ def connect(path):
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.executescript("""
+    CREATE TABLE IF NOT EXISTS curve_tables (
+      path TEXT PRIMARY KEY, source TEXT NOT NULL, source_sha256 TEXT NOT NULL,
+      file_sha256 TEXT NOT NULL, points TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS inventory (
       id INTEGER PRIMARY KEY, data TEXT NOT NULL
     );

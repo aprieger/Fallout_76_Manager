@@ -95,3 +95,28 @@ python -m unittest discover -s tests -v
 ```
 
 The tests cover inventory parsing, SQLite updates, calculation, and synthetic compressed plugin records. Real game-file decoding and game accuracy require validation against your installed build.
+
+## Import level curves
+
+The simulator can import curve JSONs from a version 1 GNRL Startup BA2, or from a folder extracted with B.A.E. Run these commands from the project folder, using your installed files:
+
+```sh
+python -m fallout_manager.cli extract "/path/to/SeventySix.esm" --strings "/path/to/SeventySix_en.STRINGS"
+python -m fallout_manager.cli import-curves "/path/to/SeventySix - Startup.ba2"
+python -m fallout_manager.cli build-catalog
+python -m fallout_manager.server
+```
+
+Instead of the BA2 path, pass the B.A.E. extraction folder containing `misc/curvetables/json`, or the curve JSON folder itself. Import replaces the existing curve dataset only after validation. Curve paths, points, per-file SHA-256 and BA2 SHA-256 are stored locally. An extracted directory has individual hashes but no archive hash. Re-extract the ESM after upgrading from a version that did not index CURV records. Rebuild the catalog after importing or changing curves.
+
+Choose an equipment level in the simulator. If a weapon's CVT0 links to an imported CURV table with one exact point for that level, the app shows the source point and an estimated damage value with supported mod effects. The point replaces the raw base damage for this estimate. This is an experimental assumption, not a verified formula for every weapon. No interpolation is performed and the raw base value is still shown separately. Unsupported mod effects and default mods may be missing. Missing, ambiguous or unsupported curve links do not produce an estimate.
+
+Armor and power armor CURV links are collected with their source points when present. Their selected CVT0 point can be inspected in the simulator, but it is not automatically interpreted as final damage resistance. Armor damage-type curves, resistance scaling and legendary conditional curves require separate validation. Update archive precedence and load order are not resolved. The game files were not available to validate the importer end-to-end.
+
+## Refresh from the app
+
+Run `python -m fallout_manager.server` and open http://127.0.0.1:8080 on the same computer. Select **Refresh game data** in the header. On the first run enter the Fallout 76 game folder or its Data subfolder, then select **Refresh with these settings**. The folder must contain `SeventySix.esm` and `SeventySix - Startup.ba2`. The successful path is saved in the local database. On later game updates select **Refresh game data** again. Use **Game data settings** to change the folder or optionally supply a B.A.E.-extracted English .STRINGS file.
+
+The app stages extracted records, curves and catalog in a temporary database and publishes them in a single transaction after successful parsing and source hash checks. Inventory and custom catalog records are preserved. During refresh, the previous catalog remains available. Progress and errors appear at the top. Keep the local app running, allow enough free disk space for a temporary database, and avoid updating the game while refreshing.
+
+The server must run on the machine with the game files. It defaults to localhost and has no login. Direct archive reading is limited to version 1 GNRL BA2 files. Automatic update-archive precedence, localization archive extraction and complete game mechanic decoding are not yet implemented. Without a supplied strings file, some names are editor IDs. Game catalog matching, simulation and compatibility are partial.

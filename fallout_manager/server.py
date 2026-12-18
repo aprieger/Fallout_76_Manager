@@ -4,12 +4,13 @@ import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
-from . import db, inventory, sim
+from . import db, inventory, sim, curves, refresh
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MAX_BODY = 32 * 1024 * 1024
 
 def serve(database, host, port):
+    manager = refresh.RefreshManager(database)
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body, content_type="application/json"):
             if not isinstance(body, bytes):
@@ -23,7 +24,9 @@ def serve(database, host, port):
 
         def do_GET(self):
             path = urlparse(self.path).path
-            if path == "/api/state":
+            if path == "/api/refresh":
+                self.reply(200, {"state":manager.status(), "settings":refresh.settings(database)})
+            elif path == "/api/state":
                 with db.connect(database) as conn:
                     self.reply(200, {"inventory": db.inventory(conn), "catalog": db.catalog(conn)})
             elif path in ("/", "/app.js", "/style.css"):
@@ -44,7 +47,13 @@ def serve(database, host, port):
                 data = json.loads(self.rfile.read(size))
                 path = urlparse(self.path).path
                 with db.connect(database) as conn:
-                    if path == "/api/inventory":
+                    if path == "/api/refresh":
+                        saved = refresh.settings(database)
+                        folder = data.get("folder") or saved.get("folder")
+                        if not folder: raise ValueError("Enter the Fallout 76 Data folder")
+                        manager.start(folder, data.get("strings", saved.get("strings", "")))
+                        self.reply(202, {"ok":True})
+                    elif path == "/api/inventory":
                         items = inventory.parse_inventory(data["text"])
                         if not items:
                             raise ValueError("No supported equipment found; existing inventory preserved")
@@ -72,7 +81,23 @@ def serve(database, host, port):
                                 raise ValueError("Duplicate mod slot")
                             slots.add(slot)
                             mods.append(mod)
-                        self.reply(200, {"stats": sim.calculate(base, mods), "partial": any(m.get("effects_unresolved", False) for m in mods)})
+                        stats = sim.calculate(base, mods)
+                        level = data.get("level")
+                        point = None
+                        if level is not None:
+                            if type(level) is not int or not 1 <= level <= 1000:
+                                raise ValueError("Level must be an integer from 1 to 1000")
+                            link = base.get("curve_links", {}).get("CVT0")
+                            if link:
+                                point = curves.exact(link["points"], level)
+                        if point is not None:
+                            stats["curve_point"] = point
+                            # Curve points are available as an estimate, not confirmed final damage.
+                            if base["kind"] == "weapon":
+                                estimated_base = dict(base, stats=dict(base.get("stats", {}), damage=point))
+                                estimate = sim.calculate(estimated_base, mods)
+                                stats["damage_curve_estimate"] = estimate["damage"]
+                        self.reply(200, {"stats": stats, "curve_found": point is not None, "partial": True})
                     elif path == "/api/kind":
                         kind = data["kind"]
                         if kind not in inventory.KINDS:

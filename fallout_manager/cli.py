@@ -1,7 +1,7 @@
 import argparse
 import json
 from pathlib import Path
-from . import db, esm, normalize, game_catalog, ba2
+from . import db, esm, normalize, game_catalog, ba2, curves
 
 def main():
     p = argparse.ArgumentParser(description="Import local Fallout 76 data")
@@ -20,9 +20,13 @@ def main():
     build = sub.add_parser("build-catalog", help="Build a partial catalog from indexed ESM records")
     build.add_argument("--source", default="SeventySix.esm")
     build.add_argument("--output")
+    curve = sub.add_parser("import-curves", help="Import curves from Startup BA2 or extracted directory")
+    curve.add_argument("path")
     args = p.parse_args()
     conn = db.connect(args.db)
-    if args.command == "catalog":
+    if args.command == "import-curves":
+        print(f"Imported {curves.import_curves(conn, args.path)} curve tables")
+    elif args.command == "catalog":
         db.import_catalog(conn, json.loads(Path(args.file).read_text(encoding="utf-8-sig")))
         print("Catalog imported")
     elif args.command == "build-catalog":

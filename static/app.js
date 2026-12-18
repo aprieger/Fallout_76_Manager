@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const kinds = {weapon:'Weapons', armor:'Armor', power_armor:'Power armor'};
 let state = {inventory:[], catalog:[]}, kind = 'weapon', selected = null, request = 0;
 const fmt = n => Number.isFinite(Number(n)) ? Number(n).toLocaleString(undefined,{maximumFractionDigits:1}) : '—';
-const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects'};
+const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects', curve_point:'Curve point at selected level', damage_curve_estimate:'Damage estimate with supported mods'};
 function el(tag, text, cls) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls;return n}
 function statRows(target, stats) {
   target.replaceChildren();
@@ -95,10 +95,11 @@ async function project(){
   const seq=++request, value=$('base').value, base=baseRecord(), out=$('projection');
   if(!base){out.textContent='Select a base to view projected stats.';return}
   try{
-    const res=await post('/api/simulate',{base:value.startsWith('catalog:')?value.slice(8):value,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean)});
+    const res=await post('/api/simulate',{base:value.startsWith('catalog:')?value.slice(8):value,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean),level:Number($('simLevel').value)});
     if(seq!==request)return;
     out.replaceChildren(el('h3','Projected stats'));
-    if(base.source || res.partial)out.append(el('p','Partial model: game curves, conditions and unsupported effects may be missing.'));
+    if(base.source || res.partial)out.append(el('p','Curve estimates use supported mod effects. Runtime conditions and unsupported effects may change the result.'));
+    if(base.source && !res.curve_found)out.append(el('p','No exact curve point found for this level.'));
     if(!Object.keys(res.stats).length)out.append(el('p','No decoded stats available for this record.'));
     const stats=el('div');statRows(stats,res.stats);out.append(stats);
   }catch(e){if(seq===request)out.textContent=e.message}
@@ -113,6 +114,41 @@ $('inventoryFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try
 $('catalogFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const r=await post('/api/catalog',JSON.parse(await f.text()));await load();notice('Upserted '+r.count+' catalog records.')}catch(err){notice(err.message)}e.target.value=''};
 for(const id of ['search','container','character'])$(id).oninput=render;
 $('base').onchange=updateMods;
+$('simLevel').oninput=project;
 $('simKind').onchange=()=>{populateBases();updateMods()};
 $('baseSearch').oninput=()=>{populateBases();updateMods()};
 load().catch(e=>notice(e.message));
+
+let pollTimer = null;
+async function refreshStatus(){
+  const r=await fetch('/api/refresh'); const data=await r.json();
+  const st=data.state, config=data.settings;
+  if(config.folder && !$('gameFolder').value)$('gameFolder').value=config.folder;
+  if(config.strings && !$('stringsPath').value)$('stringsPath').value=config.strings;
+  $('refreshGame').disabled=st.status==='running';
+  $('saveRefresh').disabled=st.status==='running';
+  if(st.status==='running'){
+    notice(st.message+'…');
+    pollTimer=setTimeout(refreshStatus,2000);
+  }else if(st.status==='complete'){
+    notice('Game data refreshed. '+st.equipment+' equipment records and '+st.curves+' curves. '+st.warnings.join(' '));
+    await load();
+  }else if(st.status==='error') notice('Refresh failed. '+st.message+' Previous data was preserved.');
+}
+async function startRefresh(){
+  try{
+    if(!$('gameFolder').value.trim()){
+      $('refreshSettings').hidden=false;
+      notice('Enter your Fallout 76 game folder to set up refresh.');
+      return;
+    }
+    await post('/api/refresh',{folder:$('gameFolder').value,strings:$('stringsPath').value});
+    $('refreshSettings').hidden=true;
+    if(pollTimer)clearTimeout(pollTimer);
+    await refreshStatus();
+  }catch(e){notice(e.message)}
+}
+$('refreshSetup').onclick=()=>{$('refreshSettings').hidden=!$('refreshSettings').hidden};
+$('refreshGame').onclick=startRefresh;
+$('saveRefresh').onclick=startRefresh;
+refreshStatus().catch(e=>notice(e.message));

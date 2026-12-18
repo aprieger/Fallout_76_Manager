@@ -7,6 +7,7 @@ import json
 import math
 import re
 import struct
+from . import curves
 
 def fields(record, tag):
     return [bytes.fromhex(f["hex"]) for f in record.get("fields", []) if f["tag"] == tag]
@@ -29,13 +30,13 @@ def ident(fid):
 def weapon_stats(record):
     # DNAM layout in xEdit for form versions >= 201 (all preceding gates enabled).
     data = first(record, "DNAM")
-    if record.get("form_version", 0) < 201 or len(data) < 126:
+    if record.get("form_version", 0) < 201 or len(data) < 130:
         return {}
     u16 = lambda off: struct.unpack_from("<H", data, off)[0]
     f32 = lambda off: struct.unpack_from("<f", data, off)[0]
     return {"damage": u16(81), "$CAPACITY": u16(64), "weight": f32(73),
             "range": f32(28), "attack_delay_seconds": f32(36),
-            "$APCost": f32(122)}
+            "$APCost": f32(126)}
 
 def armor_stats(record, raw):
     data = first(record, "DATA")
@@ -105,6 +106,7 @@ def build(conn, source):
     raw = {r["form_id"]: r for row in rows for r in [json.loads(row[0])]}
     if not raw:
         raise ValueError("Extract this source first")
+    tables = curves.load(conn)
     bases, mods = {}, {}
     for fid, r in raw.items():
         sig = r["signature"]
@@ -118,7 +120,8 @@ def build(conn, source):
             stats = weapon_stats(r) if sig == "WEAP" else armor_stats(r, raw)
             bases[fid] = {"id":ident(fid), "kind":kind, "name":r["name"],
                          "stats":stats, "source_form_id":f"{fid:08X}",
-                         "source":source, "keywords":keywords, "signature":sig,
+                         "source":source, "curve_links":curves.resolve(r, raw, tables),
+                         "keywords":keywords, "signature":sig,
                          "points":set(words(r, "APPR"))}
         elif sig == "OMOD":
             mods[fid] = r

@@ -17,7 +17,7 @@ def u32(n): return struct.pack("<I",n)
 class CatalogTests(unittest.TestCase):
     def test_graph_and_filters(self):
         c=db.connect(":memory:")
-        dnam=bytearray(126)
+        dnam=bytearray(130)
         struct.pack_into("<H",dnam,81,20)
         weapon=record(1,"WEAP",[("FULL",b"Test\0"),("DNAM",dnam),("APPR",u32(50)),("KWDA",u32(60))])
         armor=record(2,"ARMO",[("FULL",b"Armor\0")])
