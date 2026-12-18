@@ -1,6 +1,7 @@
 import argparse
 import json
 import mimetypes
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -10,6 +11,8 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 MAX_BODY = 32 * 1024 * 1024
 
 def serve(database, host, port):
+    initial = db.connect(database)
+    initial.close()
     manager = refresh.RefreshManager(database)
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body, content_type="application/json"):
@@ -25,10 +28,16 @@ def serve(database, host, port):
         def do_GET(self):
             path = urlparse(self.path).path
             if path == "/api/refresh":
-                self.reply(200, {"state":manager.status(), "settings":refresh.settings(database)})
+                self.reply(200, manager.response())
             elif path == "/api/state":
-                with db.connect(database) as conn:
-                    self.reply(200, {"inventory": db.inventory(conn), "catalog": db.catalog(conn)})
+                try:
+                    conn = db.connect(database, initialize=False)
+                    try:
+                        self.reply(200, {"inventory": db.inventory(conn), "catalog": db.catalog(conn)})
+                    finally:
+                        conn.close()
+                except sqlite3.OperationalError:
+                    self.reply(503, {"error": "Database temporarily busy. Please try again."})
             elif path in ("/", "/app.js", "/style.css"):
                 file = STATIC / ("index.html" if path == "/" else path[1:])
                 self.reply(200, file.read_bytes(), mimetypes.guess_type(file)[0] or "text/plain")
@@ -46,9 +55,9 @@ def serve(database, host, port):
                     raise ValueError("Invalid request size")
                 data = json.loads(self.rfile.read(size))
                 path = urlparse(self.path).path
-                with db.connect(database) as conn:
+                with db.connect(database, initialize=False) as conn:
                     if path == "/api/refresh":
-                        saved = refresh.settings(database)
+                        saved = manager.response()["settings"]
                         folder = data.get("folder") or saved.get("folder")
                         if not folder: raise ValueError("Enter the Fallout 76 Data folder")
                         manager.start(folder, data.get("strings", saved.get("strings", "")))
@@ -110,6 +119,8 @@ def serve(database, host, port):
                         self.reply(200, {"ok": True})
                     else:
                         self.reply(404, {"error": "Not found"})
+            except sqlite3.OperationalError:
+                self.reply(503, {"error": "Database temporarily busy. Please try again."})
             except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
                 self.reply(400, {"error": str(exc)})
     server = ThreadingHTTPServer((host, port), Handler)

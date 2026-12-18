@@ -31,7 +31,58 @@ def game_files(root):
         struct.pack("<I4sIIQIII",0,b"json",0,0,60,len(packed),len(payload),0)+
         packed+struct.pack("<H",len(name))+name)
 
+def write_localization_archive(path, mapping, entry=b"strings/SeventySix_en.STRINGS"):
+    data=b"".join(v.encode("utf-8")+b"\0" for v in mapping.values())
+    offsets=[]
+    pos=0
+    for key, value in mapping.items():
+        offsets.append(struct.pack("<II", key, pos))
+        pos += len(value.encode("utf-8"))+1
+    payload=struct.pack("<II",len(mapping),len(data))+b"".join(offsets)+data
+    packed=zlib.compress(payload)
+    path.write_bytes(struct.pack("<4sI4sIQ",b"BTDX",1,b"GNRL",1,60+len(packed))+
+                     struct.pack("<I4sIIQIII",0,b"strg",0,0,60,len(packed),len(payload),0)+
+                     packed+struct.pack("<H",len(entry))+entry)
+
+def localized_master(path):
+    data=bytearray(170)
+    struct.pack_into("<f",data,126,15)
+    path.write_bytes(rec(b"WEAP",0x4822,[(b"EDID",b"10mm\0"),(b"FULL",struct.pack("<I",101)),(b"DNAM",data)])+
+                     rec(b"ARMO",3,[(b"EDID",b"Armor\0"),(b"FULL",struct.pack("<I",102))])+
+                     rec(b"CURV",2,[(b"JASF",b"player/damage/test.json\0")]))
+
 class RefreshTests(unittest.TestCase):
+    def test_localization_archive_and_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            game=root/"Data"
+            game.mkdir()
+            game_files(game)
+            localized_master(game/"SeventySix.esm")
+            archive=game/"SeventySix - Localization.ba2"
+            write_localization_archive(archive,{101:"10mm Pistol",102:"Combat Armor"})
+            dbpath=root/"live.sqlite"
+            result=refresh.refresh(dbpath,game)
+            conn=db.connect(str(dbpath))
+            self.assertEqual(next(x for x in db.catalog(conn) if x["id"]=="esm:00004822")["name"],"10mm Pistol")
+            conn.close()
+            self.assertEqual(result["localization_source"],"archive")
+            self.assertIn("localization",result["hashes"])
+            override=root/"override.strings"
+            text=b"Manual Name\0"
+            override.write_bytes(struct.pack("<II",1,len(text))+struct.pack("<II",101,0)+text)
+            result=refresh.refresh(dbpath,game,str(override))
+            conn=db.connect(str(dbpath))
+            self.assertEqual(next(x for x in db.catalog(conn) if x["id"]=="esm:00004822")["name"],"Manual Name")
+            conn.close()
+            self.assertEqual(result["localization_source"],"file")
+            archive.write_bytes(b"bad archive")
+            with self.assertRaisesRegex(ValueError,"Localization"):
+                refresh.refresh(dbpath,game)
+            conn=db.connect(str(dbpath))
+            self.assertEqual(next(x for x in db.catalog(conn) if x["id"]=="esm:00004822")["name"],"Manual Name")
+            conn.close()
+
     def test_refresh_is_atomic_and_preserves_inventory(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

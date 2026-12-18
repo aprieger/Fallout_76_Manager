@@ -129,11 +129,18 @@ async function refreshStatus(){
   $('saveRefresh').disabled=st.status==='running';
   if(st.status==='running'){
     notice(st.message+'…');
-    pollTimer=setTimeout(refreshStatus,2000);
+    pollTimer=setTimeout(pollRefreshStatus,2000);
   }else if(st.status==='complete'){
     notice('Game data refreshed. '+st.equipment+' equipment records and '+st.curves+' curves. '+st.warnings.join(' '));
     await load();
   }else if(st.status==='error') notice('Refresh failed. '+st.message+' Previous data was preserved.');
+}
+async function pollRefreshStatus(){
+  try { await refreshStatus(); }
+  catch(e) {
+    notice('Waiting for refresh status. '+e.message);
+    pollTimer=setTimeout(pollRefreshStatus,3000);
+  }
 }
 async function startRefresh(){
   try{
@@ -151,4 +158,4 @@ async function startRefresh(){
 $('refreshSetup').onclick=()=>{$('refreshSettings').hidden=!$('refreshSettings').hidden};
 $('refreshGame').onclick=startRefresh;
 $('saveRefresh').onclick=startRefresh;
-refreshStatus().catch(e=>notice(e.message));
+pollRefreshStatus();

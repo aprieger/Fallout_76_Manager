@@ -2,10 +2,15 @@ import json
 import sqlite3
 from pathlib import Path
 
-def connect(path):
+def connect(path, initialize=True):
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
+    if not initialize:
+        return db
     db.executescript("""
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS curve_tables (
       path TEXT PRIMARY KEY, source TEXT NOT NULL, source_sha256 TEXT NOT NULL,
       file_sha256 TEXT NOT NULL, points TEXT NOT NULL

@@ -6,7 +6,7 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from . import db, esm, curves, game_catalog
+from . import ba2, db, esm, curves, game_catalog
 
 SOURCE = "SeventySix.esm"
 
@@ -15,10 +15,15 @@ class RefreshManager:
         self.database = str(Path(database).resolve())
         self.lock = threading.Lock()
         self.state = {"status":"idle", "message":""}
+        self.saved_settings = settings(self.database)
 
     def status(self):
         with self.lock:
             return dict(self.state)
+
+    def response(self):
+        with self.lock:
+            return {"state": dict(self.state), "settings": dict(self.saved_settings)}
 
     def set(self, **kwargs):
         with self.lock:
@@ -36,7 +41,10 @@ class RefreshManager:
     def run(self, folder, strings):
         try:
             summary = refresh(self.database, folder, strings, lambda msg:self.set(message=msg))
-            self.set(status="complete", message="Game data refreshed", **summary)
+            saved = settings(self.database)
+            with self.lock:
+                self.saved_settings = saved
+                self.state.update(status="complete", message="Game data refreshed", **summary)
         except Exception as exc:
             self.set(status="error", message=str(exc))
 
@@ -49,7 +57,16 @@ def refresh(database, folder, strings_path="", progress=lambda msg:None):
     startup = root / "SeventySix - Startup.ba2"
     if not master.is_file(): raise ValueError("SeventySix.esm was not found in the selected Data folder")
     if not startup.is_file(): raise ValueError("SeventySix - Startup.ba2 was not found in the selected Data folder")
-    strings = esm.read_strings(Path(strings_path).expanduser()) if strings_path else {}
+    localization = root / "SeventySix - Localization.ba2"
+    strings_file = Path(strings_path).expanduser() if strings_path else None
+    if strings_file is not None:
+        if not strings_file.is_file():
+            raise ValueError("The selected strings file was not found; database unchanged")
+        strings_source = "file"
+    elif localization.is_file():
+        strings_source = "archive"
+    else:
+        strings_source = "unavailable"
     db_path = Path(database).resolve()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     # Staging beside the database permits SQLite to attach it for atomic publication.
@@ -59,8 +76,23 @@ def refresh(database, folder, strings_path="", progress=lambda msg:None):
         try:
             progress("Hashing source files")
             before = {p.name:curves.digest_file(p) for p in (master, startup)}
-            if strings_path:
-                before["strings"] = curves.digest_file(Path(strings_path).expanduser())
+            if strings_source == "file":
+                before["strings"] = curves.digest_file(strings_file)
+            elif strings_source == "archive":
+                before["localization"] = curves.digest_file(localization)
+            progress("Reading English item names")
+            if strings_source == "file":
+                strings = esm.read_strings(strings_file)
+            elif strings_source == "archive":
+                try:
+                    payload = ba2.read_entry(localization, "strings/seventysix_en.strings")
+                    strings = esm.parse_strings(payload)
+                except (OSError, ValueError) as exc:
+                    raise ValueError(f"Could not read English strings from Localization.ba2: {exc}. Supply an extracted .STRINGS file in settings if needed; database unchanged") from exc
+            else:
+                strings = {}
+            if strings_source != "unavailable" and not strings:
+                raise ValueError("English strings table is empty; database unchanged")
             progress("Reading game records")
             counts = {}
             with stage, master.open("rb") as f:
@@ -81,15 +113,20 @@ def refresh(database, folder, strings_path="", progress=lambda msg:None):
             stage = None
             progress("Checking source files")
             after = {p.name:curves.digest_file(p) for p in (master, startup)}
-            if strings_path: after["strings"] = curves.digest_file(Path(strings_path).expanduser())
+            if strings_source == "file":
+                after["strings"] = curves.digest_file(strings_file)
+            elif strings_source == "archive":
+                after["localization"] = curves.digest_file(localization)
             if before != after: raise ValueError("Game files changed during refresh; database unchanged")
             summary = {"records":counts, "curves":curve_count, "catalog":len(document["records"]),
                        "equipment":len(bases), "hashes":before,
                        "updated_at":datetime.now(timezone.utc).isoformat(),
+                       "localization_source":strings_source,
                        "warnings":["Archive update overrides and load order are not resolved.",
                                    "Catalog decoding and compatibility are partial.",
-                                   "Item names may be editor IDs." if not strings else
-                                   "Names use the supplied strings file."]}
+                                   ("English localization archive not found; item names may be editor IDs." if strings_source == "unavailable" else
+                                    "Names use the selected strings file." if strings_source == "file" else
+                                    "Names use English strings from the localization archive.")]}
             progress("Publishing database")
             live = db.connect(str(db_path))
             try:
@@ -112,9 +149,8 @@ def refresh(database, folder, strings_path="", progress=lambda msg:None):
     return summary
 
 def settings(database):
-    conn = db.connect(database)
+    conn = db.connect(database, initialize=False)
     try:
-        conn.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         row = conn.execute("SELECT value FROM app_settings WHERE key='refresh'").fetchone()
         return json.loads(row[0]) if row else {}
     finally:
