@@ -42,8 +42,7 @@ function populateBases(){
   const old=$('base').value;
   const term=$('baseSearch').value.toLowerCase();
   $('base').replaceChildren(new Option('Select equipment',''));
-  for(const i of state.catalog.filter(x=>x.kind in kinds && x.name.toLowerCase().includes(term)))$('base').add(new Option(i.name+' · catalog', 'catalog:'+i.id));
-  for(const i of state.inventory.filter(x=>x.name.toLowerCase().includes(term)))$('base').add(new Option(i.name+' · inventory #'+i.id,'inventory:'+i.id));
+  for(const i of state.catalog.filter(x=>x.kind===$('simKind').value && x.name.toLowerCase().includes(term)).sort((a,b)=>a.name.localeCompare(b.name)))$('base').add(new Option(i.name+' · catalog', 'catalog:'+i.id));
   if([...$('base').options].some(o=>o.value===old))$('base').value=old;
 }
 function render() {
@@ -61,13 +60,13 @@ function render() {
     tr.tabIndex=0;tr.append(el('td',i.name),el('td',i.level||'—'),el('td',rank(i)==null?'—':fmt(rank(i))),el('td',i.container.replace('Inventory','')));
     tr.onclick=()=>inspect(i);tr.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inspect(i)}};$('rows').append(tr);
   }
-  $('count').textContent=items.length+' items · ranked by '+(kind==='weapon'?'estimated firing DPS (no reload) (reload excluded)':'physical resistance');
+  $('count').textContent=items.length+' items · ranked by '+(kind==='weapon'?'estimated firing DPS (reload excluded)':'physical resistance');
 }
 function inspect(i){
   selected=i.id;render();$('detailTitle').textContent=i.name;
   const body=$('detailBody');body.replaceChildren(el('p',i.character+' · '+i.container+' · Level '+i.level+' · '+i.stars+' stars'));
   const stats=el('div');statRows(stats,observed(i));body.append(stats);
-  const use=el('button','Open in simulator');use.onclick=()=>{$('baseSearch').value='';populateBases();$('base').value='inventory:'+i.id;updateMods();document.querySelector('.simulator').scrollIntoView({behavior:'smooth'})};body.append(use);
+  const use=el('button','Find base in simulator');use.onclick=()=>{$('simKind').value=i.kind;$('baseSearch').value=i.name;populateBases();updateMods();document.querySelector('.simulator').scrollIntoView({behavior:'smooth'})};body.append(use);
   const label=el('label','Equipment category '), select=el('select');
   for(const [k,v] of Object.entries(kinds))select.add(new Option(v,k));select.value=i.kind;
   select.onchange=async()=>{try{await post('/api/kind',{id:i.id,kind:select.value});await load();inspect(state.inventory.find(x=>x.id===i.id))}catch(e){notice(e.message)}};
@@ -75,7 +74,6 @@ function inspect(i){
 }
 function baseRecord(){
   const value=$('base').value;
-  if(value.startsWith('inventory:'))return state.inventory.find(i=>String(i.id)===value.slice(10));
   if(value.startsWith('catalog:'))return state.catalog.find(i=>i.id===value.slice(8));
 }
 function updateMods(){
@@ -87,10 +85,10 @@ function updateMods(){
       const key=m.kind+' / '+m.slot;if(!slots.has(key))slots.set(key,[]);slots.get(key).push(m);
     }
     for(const [slot,mods] of slots){
-      const label=el('label',slot), sel=el('select');sel.className='modSelect';sel.add(new Option('None',''));
-      for(const m of mods)sel.add(new Option(m.name,m.id));sel.onchange=project;label.append(sel);$('modFields').append(label);
+      const label=el('label',mods[0].slot_label || slot), sel=el('select');sel.className='modSelect';sel.add(new Option('None',''));
+      for(const m of mods)sel.add(new Option(m.name+(m.effects_unresolved?' · partial effects':''),m.id));sel.onchange=project;label.append(sel);$('modFields').append(label);
     }
-  } else if(base) $('modFields').append(el('p','Inventory stats already include installed effects. Select a catalog base to configure mods.'));
+  }
   project();
 }
 async function project(){
@@ -99,7 +97,10 @@ async function project(){
   try{
     const res=await post('/api/simulate',{base:value.startsWith('catalog:')?value.slice(8):value,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean)});
     if(seq!==request)return;
-    out.replaceChildren(el('h3','Projected stats'));const stats=el('div');statRows(stats,res.stats);out.append(stats);
+    out.replaceChildren(el('h3','Projected stats'));
+    if(base.source || res.partial)out.append(el('p','Partial model: game curves, conditions and unsupported effects may be missing.'));
+    if(!Object.keys(res.stats).length)out.append(el('p','No decoded stats available for this record.'));
+    const stats=el('div');statRows(stats,res.stats);out.append(stats);
   }catch(e){if(seq===request)out.textContent=e.message}
 }
 async function post(url,data){
@@ -112,5 +113,6 @@ $('inventoryFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try
 $('catalogFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const r=await post('/api/catalog',JSON.parse(await f.text()));await load();notice('Upserted '+r.count+' catalog records.')}catch(err){notice(err.message)}e.target.value=''};
 for(const id of ['search','container','character'])$(id).oninput=render;
 $('base').onchange=updateMods;
+$('simKind').onchange=()=>{populateBases();updateMods()};
 $('baseSearch').oninput=()=>{populateBases();updateMods()};
 load().catch(e=>notice(e.message));

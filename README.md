@@ -16,22 +16,41 @@ Importing an inventory replaces the previous snapshot after validation. Both pla
 
 Inventory stats come from the exported item cards, including installed effects when present. The weapon ranking estimates firing DPS from damage multiplied by displayed fire rate divided by 10. This is an approximation, especially for semi-automatic, charged, melee, explosive and multi-projectile attacks. It excludes reloads, accuracy, target resistance, perks and conditional effects. Armor ranking uses damage type 1 as physical resistance. Other type IDs remain visible without assumed labels. A missing resistance ranks as zero.
 
-## Game data and extraction
+## Game catalog from your installation
 
-The app provides a local ESM indexer and a configurable normalization pipeline. Obtain game files from your own installation. No Bethesda files or private inventory snapshots are included.
+The simulator lists catalog equipment independently of your inventory. Build the catalog from your own game files first.
 
 ```sh
-python -m fallout_manager.cli extract /path/to/SeventySix.esm
-python -m fallout_manager.cli extract /path/to/SeventySix.esm --strings /path/to/SeventySix_en.STRINGS
+python -m fallout_manager.cli extract "/path/to/Fallout76/Data/SeventySix.esm" --strings "/path/to/SeventySix_en.STRINGS"
+python -m fallout_manager.cli build-catalog --source SeventySix.esm
+python -m fallout_manager.server
 ```
 
-The indexer reads 24-byte plugin headers, groups, compressed records and extended subrecords. It stores selected WEAP, ARMO, OMOD, KYWD, COBJ, AVIF, STAT and GLOB records in the `raw_records` SQLite table, preserving subrecord bytes as hex. Re-indexing the same filename replaces that source's index. Localized names require the matching strings file; otherwise editor IDs are used. BA2 extraction is not implemented. Localized strings may be obtained with a compatible archive extractor. FO76Edit and the [fo76-dumps project](https://github.com/FWDekker/fo76-dumps) are useful for inspecting records and validating field interpretations.
+Alternatively, read the localization file directly from a supported general BA2 archive. Supply its actual internal path.
 
-**Important** Raw records are not automatically interpreted as complete game stats. OMOD effects, linked records, level scaling, weapon attachment combinations, localized strings and runtime formulas need version-specific decoding and validation. No verified full game catalog is bundled. The normalizer requires explicit mappings, so it cannot yet reconstruct every inventory item's installed mods or guarantee exact in-game projections.
+```sh
+python -m fallout_manager.cli extract "/path/to/SeventySix.esm" --strings-ba2 "/path/to/SeventySix - Localization.ba2" --strings-entry "strings/SeventySix_en.strings"
+```
 
-### Normalize verified fields
+Without localization, names fall back to editor IDs. The BA2 reader currently supports version 1 GNRL archives with uncompressed or zlib entries. It does not yet resolve startup curve tables or patch archive overrides.
 
-Create a JSON mapping for your game version. Each record specifies a source FormID, catalog ID, kind, and stats. A stat can be a literal or a typed value read from a subrecord at a byte offset. The following is a **schema illustration** with placeholder IDs and offsets, not verified game data.
+### Compatibility and coverage
+
+The builder reads named, playable WEAP and ARMO records from the indexed master. Power armor classification uses referenced keyword names. It includes named records that may be inaccessible through normal gameplay, and some records may represent variants.
+
+Ordinary mods require a matching OMOD form type and base attach point. Mods with unresolved association, filter, dependency or condition fields are excluded. Legendary options require an LGDI applicable form list, matching star slot, matching form type, and its keyword inclusion/exclusion filters. Unsupported template lists are excluded. The server also checks the catalog target list and prevents duplicate slots.
+
+This is a conservative, partial implementation. Game-side crafting restrictions, nested mod dependencies, unique-item restrictions, server rules and other conditions may further limit attachment. Validate results against FO76Edit and the in-game workbench before treating any option as confirmed. Missing options can reflect unsupported rules.
+
+### Stat coverage
+
+The reader extracts supported weapon DNAM fields, armor weight and physical resistance where recognizable, and a subset of numeric OMOD properties. Unsupported effects are marked partial. Level curves, full damage-type arrays, conditional legendary effects, full fire-rate calculation, and archive curve tables remain unimplemented. The simulator shows partial projections and may omit DPS. No real ESM or BA2 was available for end-to-end validation during development.
+
+The indexer stores selected records and raw subrecord bytes in SQLite. Re-index after a game update and rerun the catalog builder. Generated entries are refreshed by source filename. Use `--db PATH` before the subcommand to select a database. See [xEdit's FO76 definitions](https://github.com/TES5Edit/TES5Edit/blob/dev-4.1.5/Core/wbDefinitionsFO76.pas) for the reference layouts.
+
+### Custom normalization
+
+For additional verified fields, create a JSON mapping specifying a FormID, catalog ID, kind and stat definitions. Each stat can be a literal or a typed value read from a subrecord. This schema illustration uses placeholder IDs and offsets.
 
 ```json
 {
@@ -40,7 +59,7 @@ Create a JSON mapping for your game version. Each record specifies a source Form
   "records": [
     {
       "form_id": "0x00001234",
-      "id": "SeventySix:00001234",
+      "id": "custom:00001234",
       "kind": "weapon",
       "stats": {
         "damage": {"tag": "DNAM", "type": "f32", "offset": 0},
@@ -51,13 +70,11 @@ Create a JSON mapping for your game version. Each record specifies a source Form
 }
 ```
 
-Supported field types are `u8`, `u16`, `u32`, `i32`, and `f32`, little-endian. Optional `index` selects a repeated subrecord. Check offsets and units against the actual xEdit record definition before importing.
+Supported field types are `u8`, `u16`, `u32`, `i32`, and `f32`, little-endian. Optional `index` selects a repeated subrecord. Verify offsets and units against xEdit before importing.
 
 ```sh
 python -m fallout_manager.cli normalize mapping.json --output catalog.json
 ```
-
-The command upserts normalized records into SQLite. The resulting JSON can also be imported from the web interface. Use `--db PATH` before the subcommand to select another database.
 
 ## Simulator catalogs
 

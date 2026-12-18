@@ -2,7 +2,7 @@
 import struct
 import zlib
 
-INTEREST = {b"WEAP", b"ARMO", b"OMOD", b"KYWD", b"COBJ", b"AVIF", b"STAT", b"GLOB"}
+INTEREST = {b"WEAP", b"ARMO", b"OMOD", b"KYWD", b"COBJ", b"AVIF", b"STAT", b"GLOB", b"LGDI", b"FLST", b"DMGT"}
 MAX_RECORD = 128 * 1024 * 1024
 
 def subrecords(data):
@@ -74,12 +74,15 @@ def records(stream, strings=None):
                     else:
                         name = value.rstrip(b"\0").decode("utf-8", "replace")
             yield {"form_id": form_id, "signature": sig.decode(), "editor_id": editor,
-                   "name": name or editor, "flags": flags, "fields": fields}
+                   "name": name or editor, "flags": flags, "form_version": struct.unpack_from("<H", header, 20)[0], "fields": fields}
     yield from walk()
 
 def read_strings(path):
     with open(path, "rb") as f:
         data = f.read()
+    return parse_strings(data)
+
+def parse_strings(data):
     if len(data) < 8:
         raise ValueError("Invalid STRINGS file")
     count, size = struct.unpack_from("<II", data)

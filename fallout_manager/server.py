@@ -72,7 +72,7 @@ def serve(database, host, port):
                                 raise ValueError("Duplicate mod slot")
                             slots.add(slot)
                             mods.append(mod)
-                        self.reply(200, {"stats": sim.calculate(base, mods)})
+                        self.reply(200, {"stats": sim.calculate(base, mods), "partial": any(m.get("effects_unresolved", False) for m in mods)})
                     elif path == "/api/kind":
                         kind = data["kind"]
                         if kind not in inventory.KINDS:
