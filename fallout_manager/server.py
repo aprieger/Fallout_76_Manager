@@ -5,7 +5,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
-from . import db, inventory, sim, curves, refresh
+from . import db, inventory, sim, curves, refresh, range_model
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MAX_BODY = 32 * 1024 * 1024
@@ -91,6 +91,17 @@ def serve(database, host, port):
                             slots.add(slot)
                             mods.append(mod)
                         stats = sim.calculate(base, mods)
+                        # Range uses native records, not normalized OMOD operations.
+                        if base.get("kind") == "weapon":
+                            stats.pop("range", None)
+                            raw_range = base.get("stats", {}).get("range")
+                            if raw_range is not None:
+                                stats["raw_max_range"] = raw_range
+                            range_result = range_model.estimate(conn, base, mods)
+                            if range_result["status"] == "estimated":
+                                stats["range_estimate"] = range_result["estimate"]
+                        else:
+                            range_result = None
                         level = data.get("level")
                         point = None
                         if level is not None:
@@ -106,7 +117,7 @@ def serve(database, host, port):
                                 estimated_base = dict(base, stats=dict(base.get("stats", {}), damage=point))
                                 estimate = sim.calculate(estimated_base, mods)
                                 stats["damage_curve_estimate"] = estimate["damage"]
-                        self.reply(200, {"stats": stats, "curve_found": point is not None, "partial": True})
+                        self.reply(200, {"stats": stats, "curve_found": point is not None, "partial": True, "range":range_result})
                     elif path == "/api/kind":
                         kind = data["kind"]
                         if kind not in inventory.KINDS:

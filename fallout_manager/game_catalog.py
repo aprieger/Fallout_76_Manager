@@ -7,7 +7,7 @@ import json
 import math
 import re
 import struct
-from . import curves
+from . import curves, range_model
 
 def fields(record, tag):
     return [bytes.fromhex(f["hex"]) for f in record.get("fields", []) if f["tag"] == tag]
@@ -125,6 +125,20 @@ def build(conn, source):
                          "points":set(words(r, "APPR"))}
         elif sig == "OMOD":
             mods[fid] = r
+    # Recognize slots established by the default WEAP template, including
+    # slots contributed by default attachments rather than the base APPR.
+    for base in bases.values():
+        if base["kind"] != "weapon":
+            continue
+        try:
+            for root_id in range_model.default_roots(raw[int(base["source_form_id"], 16)]):
+                root = raw.get(root_id)
+                if root is not None:
+                    slot, _, _ = range_model.parse_mod(root)
+                    if slot:
+                        base["points"].add(slot)
+        except range_model.Unsupported:
+            pass
     output = []
     for base in bases.values():
         output.append({k:v for k,v in base.items() if k not in ("keywords","signature","points")})
@@ -135,11 +149,17 @@ def build(conn, source):
         if r["flags"] & (0x10 | 0x80 | 0x100 | 0x200 | 4):
             continue
         header = mod_header(r)
-        if not header or not header[1] or words(r, "MNAM") or words(r, "FNAM") or any(words(r, "DNAM")) or any(words(r, "ENAM")):
+        if not header or not header[1] or words(r, "FNAM") or any(words(r, "DNAM")) or any(words(r, "ENAM")) or any(field.get("tag") in ("XNAM", "VMAD") for field in r.get("fields", [])):
+            continue
+        required_keywords = words(r, "MNAM")
+        # Only the one-keyword case is interpreted here. More complex filters
+        # remain excluded until their semantics are independently validated.
+        if len(required_keywords) > 1:
             continue
         form_type, point = header
         for bid, base in bases.items():
-            if base["signature"].encode() == form_type and point in base["points"]:
+            if (base["signature"].encode() == form_type and point in base["points"]
+                and (not required_keywords or required_keywords[0] in base["keywords"])):
                 targets.setdefault((fid, "mod", f"point:{point:08X}"), set()).add(base["id"])
     def members(fid, seen=None):
         seen = set() if seen is None else seen

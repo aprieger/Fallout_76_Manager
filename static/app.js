@@ -2,9 +2,9 @@ const $ = id => document.getElementById(id);
 const kinds = {weapon:'Weapons', armor:'Armor', power_armor:'Power armor'};
 let state = {inventory:[], catalog:[]}, kind = 'weapon', selected = null, request = 0;
 const fmt = n => Number.isFinite(Number(n)) ? Number(n).toLocaleString(undefined,{maximumFractionDigits:1}) : '—';
-const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects', curve_point:'Curve point at selected level', damage_curve_estimate:'Damage estimate with supported mods'};
+const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects', curve_point:'Curve point at selected level', damage_curve_estimate:'Damage estimate with supported mods', raw_max_range:'Raw maximum range (game units)', range_estimate:'Estimated displayed range'};
 function el(tag, text, cls) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls;return n}
-function statRows(target, stats) {
+function statRows(target, stats, catalog = false) {
   target.replaceChildren();
   for (const [key,value] of Object.entries(stats)) {
     if (value===null || value==='' || key==='dps_estimated' || key==='DESC' || key==='legendaryMods' || key==='$wt' || key==='$WeightInStash' || key==='$val') continue;
@@ -16,7 +16,7 @@ function statRows(target, stats) {
       continue;
     }
     if(typeof value==='object')continue;
-    const row=el('div',undefined,'stat');row.append(el('span',labels[key]||key),el('b',typeof value==='number'?fmt(value):String(value).replace(/^\$/,'')));target.append(row);
+    const row=el('div',undefined,'stat');row.append(el('span',catalog && key==='damage'?'Raw base damage':labels[key]||key),el('b',typeof value==='number'?(key==='range_estimate'?Math.round(value).toString():fmt(value)):String(value).replace(/^\$/,'')));target.append(row);
   }
 }
 function observed(item) {
@@ -85,7 +85,7 @@ function updateMods(){
       const key=m.kind+' / '+m.slot;if(!slots.has(key))slots.set(key,[]);slots.get(key).push(m);
     }
     for(const [slot,mods] of slots){
-      const label=el('label',mods[0].slot_label || slot), sel=el('select');sel.className='modSelect';sel.add(new Option('None',''));
+      const label=el('label',mods[0].slot_label || slot), sel=el('select');sel.className='modSelect';sel.add(new Option('Default',''));
       for(const m of mods)sel.add(new Option(m.name+(m.effects_unresolved?' · partial effects':''),m.id));sel.onchange=project;label.append(sel);$('modFields').append(label);
     }
   }
@@ -98,10 +98,16 @@ async function project(){
     const res=await post('/api/simulate',{base:value.startsWith('catalog:')?value.slice(8):value,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean),level:Number($('simLevel').value)});
     if(seq!==request)return;
     out.replaceChildren(el('h3','Projected stats'));
+    if(res.range?.status==='estimated'){
+      const detail=el('details'); detail.append(el('summary','Range calculation'));
+      detail.append(el('p','Raw maximum '+fmt(res.range.raw_max)+' × attachment adjustments → '+fmt(res.range.adjusted_max)+' × '+res.range.factor+'. Estimate is provisional.'));
+      for(const op of res.range.operations)detail.append(el('p',(op.editor_id||op.form_id)+' · operation '+op.function+' · '+op.value));
+      out.append(detail);
+    } else if(res.range){out.append(el('p','Range estimate unavailable. '+res.range.blockers.join(' ')));}
     if(base.source || res.partial)out.append(el('p','Curve estimates use supported mod effects. Runtime conditions and unsupported effects may change the result.'));
     if(base.source && !res.curve_found)out.append(el('p','No exact curve point found for this level.'));
     if(!Object.keys(res.stats).length)out.append(el('p','No decoded stats available for this record.'));
-    const stats=el('div');statRows(stats,res.stats);out.append(stats);
+    const stats=el('div');statRows(stats,res.stats,true);out.append(stats);
   }catch(e){if(seq===request)out.textContent=e.message}
 }
 async function post(url,data){

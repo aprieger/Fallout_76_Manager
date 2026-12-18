@@ -64,11 +64,15 @@ def records(stream, strings=None):
                 if len(body) != expected or not decoder.eof:
                     raise ValueError("Invalid compressed record size")
             fields, editor, name = [], "", ""
+            has_base_name = False
             for tag, value in subrecords(body):
                 fields.append({"tag": tag, "hex": value.hex()})
                 if tag == "EDID":
                     editor = value.rstrip(b"\0").decode("utf-8", "replace")
-                if tag == "FULL":
+                if tag == "FULL" and not has_base_name:
+                    # Later FULL subrecords may be embedded object-template names.
+                    # An unresolved first FULL must never be replaced by those names.
+                    has_base_name = True
                     if len(value) == 4:
                         name = strings.get(struct.unpack("<I", value)[0], "")
                     else:
