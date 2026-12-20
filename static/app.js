@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const kinds = {weapon:'Weapons', armor:'Armor', power_armor:'Power armor'};
 let state = {inventory:[], catalog:[]}, kind = 'weapon', selected = null, request = 0;
-const fmt = n => Number.isFinite(Number(n)) ? Number(n).toLocaleString(undefined,{maximumFractionDigits:1}) : '—';
+const fmt = n => n !== null && n !== undefined && n !== '' && Number.isFinite(Number(n)) ? Number(n).toLocaleString(undefined,{maximumFractionDigits:1}) : '—';
 const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects', curve_point:'Curve point at selected level', damage_curve_estimate:'Damage estimate with supported mods', raw_max_range:'Raw maximum range (game units)', range_estimate:'Estimated displayed range'};
 function el(tag, text, cls) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls;return n}
 function statRows(target, stats, catalog = false) {
@@ -21,8 +21,8 @@ function statRows(target, stats, catalog = false) {
 }
 function observed(item) {
   const s={...item.stats};
-  if(item.kind==='weapon' && Number(s.fire_rate)>0) {s.dps=Number(s.damage)*Number(s.fire_rate)/10;s.dps_estimated=true}
-  if(item.kind!=='weapon')s.dr=Number(s.resistances?.['1']||0);
+  if(item.kind==='weapon' && s.damage != null && Number.isFinite(Number(s.damage)) && Number(s.fire_rate)>0) {s.dps=Number(s.damage)*Number(s.fire_rate)/10;s.dps_estimated=true}
+  if(item.kind!=='weapon' && s.resistances?.['1'] != null && Number.isFinite(Number(s.resistances['1'])))s.dr=Number(s.resistances['1']);
   return s;
 }
 function rank(item) {const s=observed(item);return item.kind==='weapon'?s.dps:s.dr}
@@ -53,7 +53,10 @@ function render() {
   }
   $('rankHead').textContent=kind==='weapon'?'DPS ~':'Physical DR';
   const term=$('search').value.toLowerCase(), container=$('container').value, character=$('character').value;
-  const items=state.inventory.filter(i=>i.kind===kind && i.name.toLowerCase().includes(term) && (!container||i.container===container) && (!character||i.character===character)).sort((a,b)=>(rank(b)||0)-(rank(a)||0)||a.name.localeCompare(b.name));
+  const items=state.inventory.filter(i=>i.kind===kind && i.name.toLowerCase().includes(term) && (!container||i.container===container) && (!character||i.character===character)).sort((a,b)=>{
+    const x=rank(a), y=rank(b); if(x==null && y!=null)return 1;if(y==null && x!=null)return -1;
+    return (x==null?0:y-x)||a.name.localeCompare(b.name);
+  });
   $('rows').replaceChildren();
   for(const i of items){
     const tr=el('tr',undefined,selected===i.id?'selected':'');
@@ -65,6 +68,9 @@ function render() {
 function inspect(i){
   selected=i.id;render();$('detailTitle').textContent=i.name;
   const body=$('detailBody');body.replaceChildren(el('p',i.character+' · '+i.container+' · Level '+i.level+' · '+i.stars+' stars'));
+  const imp=state.provenance?.inventory_import;
+  body.append(el('p','Imported item card · '+(imp?.imported_at ? new Date(imp.imported_at).toLocaleString() : 'import date unknown')+(imp ? ' · import #'+imp.id : '')));
+  body.append(el('p','DPS is a firing-only approximation; reloads, target and conditional effects are not modeled.'));
   const stats=el('div');statRows(stats,observed(i));body.append(stats);
   const use=el('button','Find base in simulator');use.onclick=()=>{$('simKind').value=i.kind;$('baseSearch').value=i.name;populateBases();updateMods();document.querySelector('.simulator').scrollIntoView({behavior:'smooth'})};body.append(use);
   const label=el('label','Equipment category '), select=el('select');
@@ -98,6 +104,8 @@ async function project(){
     const res=await post('/api/simulate',{base:value.startsWith('catalog:')?value.slice(8):value,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean),level:Number($('simLevel').value)});
     if(seq!==request)return;
     out.replaceChildren(el('h3','Projected stats'));
+    const snap=res.provenance?.catalog_snapshot;
+    out.append(el('p','Partial estimate · catalog '+(snap ? '#'+snap.id+' ('+(snap.created_at ? new Date(snap.created_at).toLocaleString() : 'date unknown')+')' : 'snapshot unknown')+' · game build and load order not verified.'));
     if(res.range?.status==='estimated'){
       const detail=el('details'); detail.append(el('summary','Range calculation'));
       detail.append(el('p','Raw maximum '+fmt(res.range.raw_max)+' × attachment adjustments → '+fmt(res.range.adjusted_max)+' × '+res.range.factor+'. Estimate is provisional.'));

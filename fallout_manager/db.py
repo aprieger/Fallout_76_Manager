@@ -1,13 +1,35 @@
 import json
 import sqlite3
+import hashlib
+from datetime import datetime, timezone
 from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
 
 def connect(path, initialize=True):
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     if not initialize:
         return db
-    db.executescript("""
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        db.close()
+        raise ValueError("Database schema is newer than this application")
+    if version == SCHEMA_VERSION:
+        return db
+    # Recheck the schema version after obtaining the migration write lock.
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        locked_version = db.execute("PRAGMA user_version").fetchone()[0]
+        if locked_version == SCHEMA_VERSION:
+            db.commit()
+            return db
+        if locked_version > SCHEMA_VERSION:
+            raise ValueError("Database schema is newer than this application")
+        script = """
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY, value TEXT NOT NULL
     );
@@ -25,13 +47,79 @@ def connect(path, initialize=True):
       source TEXT NOT NULL, form_id INTEGER NOT NULL, signature TEXT NOT NULL,
       data TEXT NOT NULL, PRIMARY KEY(source,form_id)
     );
-    """)
+    CREATE TABLE inventory_imports (
+      id INTEGER PRIMARY KEY, imported_at TEXT, source_sha256 TEXT,
+      source_text TEXT, game_build TEXT, active INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE UNIQUE INDEX inventory_one_active ON inventory_imports(active) WHERE active=1;
+    CREATE TABLE inventory_observations (
+      import_id INTEGER NOT NULL, item_id INTEGER NOT NULL, data TEXT NOT NULL,
+      PRIMARY KEY(import_id,item_id)
+    );
+    CREATE TABLE catalog_snapshots (
+      id INTEGER PRIMARY KEY, created_at TEXT, metadata TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE UNIQUE INDEX catalog_one_active ON catalog_snapshots(active) WHERE active=1;
+    CREATE TABLE snapshot_catalog (snapshot_id INTEGER NOT NULL, id TEXT NOT NULL,
+      kind TEXT NOT NULL, data TEXT NOT NULL, version TEXT NOT NULL,
+      PRIMARY KEY(snapshot_id,id));
+    CREATE TABLE snapshot_raw_records (snapshot_id INTEGER NOT NULL, source TEXT NOT NULL,
+      form_id INTEGER NOT NULL, signature TEXT NOT NULL, data TEXT NOT NULL,
+      PRIMARY KEY(snapshot_id,source,form_id));
+    CREATE TABLE snapshot_curves (snapshot_id INTEGER NOT NULL, path TEXT NOT NULL,
+      source TEXT NOT NULL, source_sha256 TEXT NOT NULL, file_sha256 TEXT NOT NULL,
+      points TEXT NOT NULL, PRIMARY KEY(snapshot_id,path));
+    """
+        for statement in script.split(";"):
+            if statement.strip():
+                db.execute(statement)
+        if db.execute("SELECT 1 FROM inventory LIMIT 1").fetchone():
+            iid = db.execute("INSERT INTO inventory_imports(active) VALUES (1)").lastrowid
+            db.execute("INSERT INTO inventory_observations SELECT ?,id,data FROM inventory", (iid,))
+        if db.execute("SELECT 1 FROM catalog LIMIT 1").fetchone() or db.execute("SELECT 1 FROM raw_records LIMIT 1").fetchone():
+            sid = db.execute("INSERT INTO catalog_snapshots(metadata,active) VALUES (?,1)",
+                             (json.dumps({"origin":"legacy", "game_build":None, "load_order":None, "extractor_revision":None}),)).lastrowid
+            db.execute("INSERT INTO snapshot_catalog SELECT ?,id,kind,data,version FROM catalog", (sid,))
+            db.execute("INSERT INTO snapshot_raw_records SELECT ?,source,form_id,signature,data FROM raw_records", (sid,))
+            db.execute("INSERT INTO snapshot_curves SELECT ?,path,source,source_sha256,file_sha256,points FROM curve_tables", (sid,))
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        db.commit()
+    except Exception:
+        db.rollback()
+        db.close()
+        raise
     return db
 
-def save_inventory(db, items):
+def save_inventory(db, items, source_text=None):
     with db:
+        db.execute("UPDATE inventory_imports SET active=0 WHERE active=1")
+        digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest() if source_text is not None else None
+        import_id = db.execute("INSERT INTO inventory_imports(imported_at,source_sha256,source_text,active) VALUES (?,?,?,1)",
+                               (now(), digest, source_text)).lastrowid
         db.execute("DELETE FROM inventory")
         db.executemany("INSERT INTO inventory(data) VALUES (?)", [(json.dumps(x),) for x in items])
+        db.execute("INSERT INTO inventory_observations SELECT ?,id,data FROM inventory", (import_id,))
+    return import_id
+
+def provenance(db):
+    imp = db.execute("SELECT id,imported_at,source_sha256,game_build FROM inventory_imports WHERE active=1").fetchone()
+    snap = db.execute("SELECT id,created_at,metadata FROM catalog_snapshots WHERE active=1").fetchone()
+    return {"inventory_import": dict(imp) if imp else None,
+            "catalog_snapshot": ({"id":snap["id"], "created_at":snap["created_at"], **json.loads(snap["metadata"])} if snap else None)}
+
+def snapshot_catalog(db, metadata, source_schema="main"):
+    if source_schema not in ("main", "staged"):
+        raise ValueError("Invalid snapshot source")
+    db.execute("UPDATE catalog_snapshots SET active=0 WHERE active=1")
+    sid = db.execute("INSERT INTO catalog_snapshots(created_at,metadata,active) VALUES (?,?,1)",
+                     (now(), json.dumps(metadata))).lastrowid
+    for target, source, cols in (
+        ("snapshot_catalog", "catalog", "id,kind,data,version"),
+        ("snapshot_raw_records", "raw_records", "source,form_id,signature,data"),
+        ("snapshot_curves", "curve_tables", "path,source,source_sha256,file_sha256,points")):
+        db.execute(f"INSERT INTO {target} SELECT ?,{cols} FROM {source_schema}.{source}", (sid,))
+    return sid
 
 def inventory(db):
     return [dict(json.loads(r["data"]), id=r["id"]) for r in db.execute("SELECT * FROM inventory")]
@@ -39,7 +127,7 @@ def inventory(db):
 def catalog(db):
     return [dict(json.loads(r["data"]), version=r["version"]) for r in db.execute("SELECT * FROM catalog ORDER BY id")]
 
-def import_catalog(db, document):
+def import_catalog(db, document, snapshot_metadata=None):
     if document.get("schema") != 1 or not isinstance(document.get("records"), list):
         raise ValueError("Expected schema 1 catalog with records array")
     version = str(document.get("version", "unspecified"))
@@ -63,3 +151,5 @@ def import_catalog(db, document):
         for r in records:
             db.execute("INSERT OR REPLACE INTO catalog VALUES (?,?,?,?)",
                        (r["id"], r["kind"], json.dumps(r), version))
+        if snapshot_metadata is not None:
+            snapshot_catalog(db, snapshot_metadata)

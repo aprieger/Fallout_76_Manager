@@ -33,7 +33,8 @@ def serve(database, host, port):
                 try:
                     conn = db.connect(database, initialize=False)
                     try:
-                        self.reply(200, {"inventory": db.inventory(conn), "catalog": db.catalog(conn)})
+                        self.reply(200, {"inventory": db.inventory(conn), "catalog": db.catalog(conn),
+                                         "provenance":db.provenance(conn)})
                     finally:
                         conn.close()
                 except sqlite3.OperationalError:
@@ -66,10 +67,11 @@ def serve(database, host, port):
                         items = inventory.parse_inventory(data["text"])
                         if not items:
                             raise ValueError("No supported equipment found; existing inventory preserved")
-                        db.save_inventory(conn, items)
-                        self.reply(200, {"count": len(items)})
+                        import_id = db.save_inventory(conn, items, data["text"])
+                        self.reply(200, {"count": len(items), "import_id":import_id})
                     elif path == "/api/catalog":
-                        db.import_catalog(conn, data)
+                        db.import_catalog(conn, data, {"origin":"catalog_import", "game_build":None,
+                                                       "load_order":None, "extractor_revision":None})
                         self.reply(200, {"count": len(data["records"])})
                     elif path == "/api/simulate":
                         bases = {"inventory:" + str(x["id"]): x for x in db.inventory(conn)}
@@ -117,7 +119,9 @@ def serve(database, host, port):
                                 estimated_base = dict(base, stats=dict(base.get("stats", {}), damage=point))
                                 estimate = sim.calculate(estimated_base, mods)
                                 stats["damage_curve_estimate"] = estimate["damage"]
-                        self.reply(200, {"stats": stats, "curve_found": point is not None, "partial": True, "range":range_result})
+                        self.reply(200, {"stats": stats, "curve_found": point is not None, "partial": True, "range":range_result,
+                                         "provenance":db.provenance(conn), "model_revision":"legacy-sim-1",
+                                         "status":"partial", "assumptions":["Catalog effects and runtime conditions are incomplete."]})
                     elif path == "/api/kind":
                         kind = data["kind"]
                         if kind not in inventory.KINDS:

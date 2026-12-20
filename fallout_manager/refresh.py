@@ -122,6 +122,9 @@ def refresh(database, folder, strings_path="", progress=lambda msg:None):
                        "equipment":len(bases), "hashes":before,
                        "updated_at":datetime.now(timezone.utc).isoformat(),
                        "localization_source":strings_source,
+                       "game_build":None, "load_order":None,
+                       "extractor_revision":{Path(m.__file__).name:curves.digest_file(Path(m.__file__))
+                                             for m in (esm, ba2, curves, game_catalog)},
                        "warnings":["Archive update overrides and load order are not resolved.",
                                    "Catalog decoding and compatibility are partial.",
                                    ("English localization archive not found; item names may be editor IDs." if strings_source == "unavailable" else
@@ -140,6 +143,11 @@ def refresh(database, folder, strings_path="", progress=lambda msg:None):
                     # Only previously generated ESM catalog entries are replaced.
                     live.execute("DELETE FROM catalog WHERE id LIKE 'esm:%'")
                     live.execute("INSERT INTO catalog SELECT * FROM staged.catalog")
+                    # Snapshot the published catalog including retained custom entries.
+                    summary["snapshot_id"] = db.snapshot_catalog(live, {
+                        "origin":"game_refresh", "game_build":None, "load_order":None,
+                        "hashes":before, "extractor_revision":summary["extractor_revision"],
+                        "localization_source":strings_source})
                     live.execute("INSERT OR REPLACE INTO app_settings VALUES (?,?)",
                         ("refresh",json.dumps({"folder":str(root),"strings":strings_path,"summary":summary})))
             finally:

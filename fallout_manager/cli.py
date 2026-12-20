@@ -24,6 +24,10 @@ def main():
     curve.add_argument("path")
     args = p.parse_args()
     conn = db.connect(args.db)
+    # CLI workflows can alter raw records, curves or catalog in separate
+    # steps. Do not let an earlier snapshot describe a partially changed DB.
+    with conn:
+        conn.execute("UPDATE catalog_snapshots SET active=0 WHERE active=1")
     if args.command == "import-curves":
         print(f"Imported {curves.import_curves(conn, args.path)} curve tables")
     elif args.command == "catalog":
@@ -63,6 +67,9 @@ def main():
                     (path.name, record["form_id"], record["signature"], json.dumps(record)))
                 count += 1
         print(f"Indexed {count} records from {path.name}")
+    with conn:
+        db.snapshot_catalog(conn, {"origin":"cli:" + args.command, "game_build":None,
+                                   "load_order":None, "extractor_revision":None})
     conn.close()
 
 if __name__ == "__main__":
