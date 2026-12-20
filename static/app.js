@@ -93,7 +93,7 @@ function updateMods(){
     }
     for(const [slot,mods] of slots){
       const label=el('label',mods[0].slot_label || slot), sel=el('select');sel.className='modSelect';sel.add(new Option('Default',''));
-      for(const m of mods)sel.add(new Option(m.name+(m.compatibility_status==='unverified_candidate'?' · eligibility unverified; effects not applied':m.effects_unresolved?' · partial effects':''),m.id));sel.onchange=project;label.append(sel);$('modFields').append(label);
+      for(const m of mods)sel.add(new Option(m.name+(m.compatibility_status==='unverified_candidate'?' · eligibility unverified; effects not applied':m.source==='SeventySix.esm'?' · eligibility unverified'+(m.effects_unresolved?'; partial effects':''):m.effects_unresolved?' · partial effects':''),m.id));sel.onchange=project;label.append(sel);$('modFields').append(label);
     }
   }
   project();
@@ -119,6 +119,17 @@ async function project(){
     if(base.source && !res.curve_found)out.append(el('p','No exact curve point found for this level.'));
     if(!Object.keys(res.stats).length)out.append(el('p','No decoded stats available for this record.'));
     const stats=el('div');statRows(stats,res.stats,true);out.append(stats);
+    const check=el('details');check.append(el('summary','Check another mod’s compatibility evidence'));
+    check.append(el('p','Search any catalog mod. An absent match may be unknown; this check does not select the mod or confirm in-game crafting.'));
+    const search=el('input');search.placeholder='Enter at least two characters';const choices=el('select');
+    const checkButton=el('button','Check mod');checkButton.type='button';const answer=el('p');
+    search.oninput=()=>{choices.replaceChildren(new Option('Select a mod',''));const term=search.value.trim().toLowerCase();if(term.length<2)return;
+      for(const m of state.catalog.filter(m=>['mod','legendary'].includes(m.kind)&&m.name.toLowerCase().includes(term)).slice(0,100))choices.add(new Option(m.name+' · '+(m.slot_label||m.slot),m.id));};
+    checkButton.onclick=async()=>{if(!choices.value){answer.textContent='Select a mod first.';return}checkButton.disabled=true;
+      try{const result=await post('/api/compatibility',{base:base.id,mod:choices.value});const m=result.evidence.selected[0];
+        answer.textContent='Status: '+result.status.replaceAll('_',' ')+' · attachment point: '+(m?.header?.attach_point||'unknown')+' · default match: '+(m?.same_slot_defaults?.join(', ')||'none established')+'. Game eligibility remains unknown.';
+      }catch(e){answer.textContent=e.message}finally{checkButton.disabled=false}};
+    check.append(search,choices,checkButton,answer);out.append(check);
     const button=el('button','Inspect game-data trace');button.type='button';
     button.onclick=async()=>{
       button.disabled=true;
@@ -132,6 +143,9 @@ async function project(){
         if(data.observed_card)details.append(el('p','Manually selected inventory reference: '+data.observed_card.name+' · exported damage '+fmt(data.observed_card.stats?.damage)+' · exported display range '+fmt(data.observed_card.stats?.display_range_exported)+'; matching base and installed mods unverified.'));
         for(const curve of data.curves)details.append(el('p',curve.field+' → '+curve.form_id+' · '+(curve.path||'archive entry unresolved')+' · selected level point '+fmt(curve.point)));
         for(const link of data.links.filter(x=>x.kind==='default template include'||x.kind==='user-selected catalog mod'))details.append(el('p',link.kind+' → '+link.to+' · '+link.status));
+        for(const a of data.attachment_evidence?.selected||[]){
+          details.append(el('p',(a.name||a.form_id)+' · selected attachment point '+(a.header?.attach_point||'unknown')+' · matching default roots '+(a.same_slot_defaults.join(', ')||'none established')+' · game eligibility and replacement unknown.'));
+        }
         if(data.legendary_distributions){
           const dist=el('details');dist.append(el('summary',data.legendary_distributions.matches.length+' legendary distribution paths · structural evidence only'));
           dist.append(el('p','These records reference lists containing the base. They do not confirm crafting eligibility, drop probability, or mod compatibility. Conditions and templates remain unresolved.'));

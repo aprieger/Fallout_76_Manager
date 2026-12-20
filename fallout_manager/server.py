@@ -5,7 +5,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
-from . import db, inventory, sim, curves, refresh, range_model, trace
+from . import db, inventory, sim, curves, refresh, range_model, trace, attachment_evidence
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MAX_BODY = 32 * 1024 * 1024
@@ -73,6 +73,25 @@ def serve(database, host, port):
                         db.import_catalog(conn, data, {"origin":"catalog_import", "game_build":None,
                                                        "load_order":None, "extractor_revision":None})
                         self.reply(200, {"count": len(data["records"])})
+                    elif path == "/api/compatibility":
+                        catalog = {x["id"]: x for x in db.catalog(conn)}
+                        base = catalog.get(data.get("base"))
+                        mod = catalog.get(data.get("mod"))
+                        if not base or base.get("kind") not in ("weapon", "armor", "power_armor"):
+                            raise ValueError("Unknown catalog base")
+                        if not mod or mod.get("kind") not in ("mod", "legendary"):
+                            raise ValueError("Unknown catalog mod")
+                        result = attachment_evidence.inspect(conn, base, [mod])
+                        item = result['selected'][0] if result['selected'] else {}
+                        if item.get('slot_relation') == 'different_record_type':
+                            status = 'structurally_incompatible'
+                        elif base['id'] in mod.get('targets', []):
+                            status = 'catalog_candidate_unverified'
+                        else:
+                            status = 'unknown'
+                        self.reply(200, {'status':status, 'evidence':result,
+                                         'provenance':db.provenance(conn),
+                                         'note':'Record checks do not confirm actual game crafting rules.'})
                     elif path in ("/api/simulate", "/api/trace"):
                         bases = {"inventory:" + str(x["id"]): x for x in db.inventory(conn)}
                         catalog = {x["id"]: x for x in db.catalog(conn)}

@@ -2,7 +2,7 @@
 import json
 import math
 import struct
-from . import curves, range_model, distribution_trace
+from . import curves, range_model, distribution_trace, attachment_evidence
 
 SOURCE = 'SeventySix.esm'
 MAX_NODES = 250
@@ -189,6 +189,7 @@ def build(conn, base, mods, level):
         rec=get(fid)
         if rec and rec.get('signature')=='OMOD':walk(fid,set())
         else:result['blockers'].append(f'Selected mod {_id(fid)} is missing or is not OMOD.')
+    result['attachment_evidence'] = attachment_evidence.inspect(conn, base, mods)
     result['legendary_distributions'] = distribution_trace.find(conn, source, base_id)
     result['blockers']=list(dict.fromkeys(result['blockers']))
     return result
