@@ -5,7 +5,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
-from . import db, inventory, sim, curves, refresh, range_model
+from . import db, inventory, sim, curves, refresh, range_model, trace
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MAX_BODY = 32 * 1024 * 1024
@@ -73,7 +73,7 @@ def serve(database, host, port):
                         db.import_catalog(conn, data, {"origin":"catalog_import", "game_build":None,
                                                        "load_order":None, "extractor_revision":None})
                         self.reply(200, {"count": len(data["records"])})
-                    elif path == "/api/simulate":
+                    elif path in ("/api/simulate", "/api/trace"):
                         bases = {"inventory:" + str(x["id"]): x for x in db.inventory(conn)}
                         catalog = {x["id"]: x for x in db.catalog(conn)}
                         base = catalog.get(data.get("base")) or bases.get(str(data.get("base")))
@@ -86,12 +86,32 @@ def serve(database, host, port):
                             if not mod or mod["kind"] not in ("mod", "legendary"):
                                 raise ValueError("Unknown mod")
                             if base.get("id") not in mod["targets"]:
-                                raise ValueError("Mod is not compatible with base")
+                                raise ValueError("Mod is not in this base's supported catalog target list; compatibility may be unknown or incompatible")
                             slot = (mod["kind"], mod["slot"])
                             if slot in slots:
                                 raise ValueError("Duplicate mod slot")
                             slots.add(slot)
                             mods.append(mod)
+                        if path == "/api/trace":
+                            level = data.get("level")
+                            if type(level) is not int or not 1 <= level <= 1000:
+                                raise ValueError("Level must be an integer from 1 to 1000")
+                            result = trace.build(conn, base, mods, level)
+                            item_id = data.get("inventory_reference_id")
+                            if item_id is not None:
+                                if type(item_id) is not int:
+                                    raise ValueError("Invalid inventory reference")
+                                observed = bases.get("inventory:" + str(item_id))
+                                if not observed or observed.get("kind") != base.get("kind"):
+                                    raise ValueError("Inventory reference missing or equipment category differs")
+                                result["observed_card"] = {"item_id":item_id, "name":observed.get("name"),
+                                    "level":observed.get("level"), "stats":observed.get("stats",{}),
+                                    "mapping_status":"user_selected_comparison_only"}
+                                result["configuration"]["inventory_mapping"] = "user_selected_comparison_only"
+                                result["range"]["exported_display_range"] = observed.get("stats",{}).get("display_range_exported")
+                                result["blockers"].append("Inventory reference is manually selected for comparison; base identity and installed mods are not verified.")
+                            self.reply(200, result)
+                            return
                         stats = sim.calculate(base, mods)
                         # Range uses native records, not normalized OMOD operations.
                         if base.get("kind") == "weapon":

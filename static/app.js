@@ -1,8 +1,9 @@
 const $ = id => document.getElementById(id);
 const kinds = {weapon:'Weapons', armor:'Armor', power_armor:'Power armor'};
 let state = {inventory:[], catalog:[]}, kind = 'weapon', selected = null, request = 0;
+let referenceInventoryId = null;
 const fmt = n => n !== null && n !== undefined && n !== '' && Number.isFinite(Number(n)) ? Number(n).toLocaleString(undefined,{maximumFractionDigits:1}) : '—';
-const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects', curve_point:'Curve point at selected level', damage_curve_estimate:'Damage estimate with supported mods', raw_max_range:'Raw maximum range (game units)', range_estimate:'Estimated displayed range'};
+const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects', curve_point:'Curve point at selected level', damage_curve_estimate:'Damage estimate with supported mods', raw_max_range:'Raw maximum range (game units)', range_estimate:'Estimated displayed range', display_range_exported:'Exported display range (unrounded)'};
 function el(tag, text, cls) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls;return n}
 function statRows(target, stats, catalog = false) {
   target.replaceChildren();
@@ -72,7 +73,7 @@ function inspect(i){
   body.append(el('p','Imported item card · '+(imp?.imported_at ? new Date(imp.imported_at).toLocaleString() : 'import date unknown')+(imp ? ' · import #'+imp.id : '')));
   body.append(el('p','DPS is a firing-only approximation; reloads, target and conditional effects are not modeled.'));
   const stats=el('div');statRows(stats,observed(i));body.append(stats);
-  const use=el('button','Find base in simulator');use.onclick=()=>{$('simKind').value=i.kind;$('baseSearch').value=i.name;populateBases();updateMods();document.querySelector('.simulator').scrollIntoView({behavior:'smooth'})};body.append(use);
+  const use=el('button','Compare with this item in simulator');use.onclick=()=>{referenceInventoryId=i.id;$('simKind').value=i.kind;$('baseSearch').value=i.name;populateBases();updateMods();notice('Select the base and installed mods manually. This item is a comparison reference, not a confirmed match.');document.querySelector('.simulator').scrollIntoView({behavior:'smooth'})};body.append(use);
   const label=el('label','Equipment category '), select=el('select');
   for(const [k,v] of Object.entries(kinds))select.add(new Option(v,k));select.value=i.kind;
   select.onchange=async()=>{try{await post('/api/kind',{id:i.id,kind:select.value});await load();inspect(state.inventory.find(x=>x.id===i.id))}catch(e){notice(e.message)}};
@@ -118,6 +119,24 @@ async function project(){
     if(base.source && !res.curve_found)out.append(el('p','No exact curve point found for this level.'));
     if(!Object.keys(res.stats).length)out.append(el('p','No decoded stats available for this record.'));
     const stats=el('div');statRows(stats,res.stats,true);out.append(stats);
+    const button=el('button','Inspect game-data trace');button.type='button';
+    button.onclick=async()=>{
+      button.disabled=true;
+      try {
+        const reference=state.inventory.find(i=>i.id===referenceInventoryId && i.kind===base.kind);
+        const data=await post('/api/trace',{base:base.id,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean),level:Number($('simLevel').value),inventory_reference_id:reference?.id??null});
+        if(seq!==request)return;
+        const details=el('details');details.open=true;details.append(el('summary','Record trace · partial'));
+        details.append(el('p','Selected configuration is manual; indexed links and raw operations do not prove in-game compatibility or final stats.'));
+        if(data.base)details.append(el('p','Base: '+data.base.name+' · '+data.base.signature+' '+data.base.form_id+' · level '+data.level+' · raw base damage '+fmt(data.base.raw_stats?.damage)));
+        if(data.observed_card)details.append(el('p','Manually selected inventory reference: '+data.observed_card.name+' · exported damage '+fmt(data.observed_card.stats?.damage)+' · exported display range '+fmt(data.observed_card.stats?.display_range_exported)+'; matching base and installed mods unverified.'));
+        for(const curve of data.curves)details.append(el('p',curve.field+' → '+curve.form_id+' · '+(curve.path||'archive entry unresolved')+' · selected level point '+fmt(curve.point)));
+        for(const link of data.links.filter(x=>x.kind==='default template include'||x.kind==='user-selected catalog mod'))details.append(el('p',link.kind+' → '+link.to+' · '+link.status));
+        if(data.range?.raw_max_range!=null)details.append(el('p','Raw reach '+fmt(data.range.raw_reach)+' · min range '+fmt(data.range.raw_min_range)+' · max range '+fmt(data.range.raw_max_range)+' · projectile range '+fmt(data.range.projectile_range)+' (raw units; no card conversion established)'));
+        const blockers=el('details');blockers.append(el('summary',data.blockers.length+' unresolved items'));const list=el('ul');for(const b of data.blockers)list.append(el('li',b));blockers.append(list);details.append(blockers);
+        const raw=el('details');raw.append(el('summary','Full record links, operations and provenance'));const pre=el('pre',JSON.stringify(data,null,2));pre.style.whiteSpace='pre-wrap';pre.style.overflowWrap='anywhere';raw.append(pre);details.append(raw);out.append(details);button.remove();
+      }catch(e){notice(e.message);button.disabled=false}
+    };out.append(button);
   }catch(e){if(seq===request)out.textContent=e.message}
 }
 async function post(url,data){
@@ -126,7 +145,7 @@ async function post(url,data){
 }
 function notice(s){$('notice').textContent=s}
 async function load(){state=await (await fetch('/api/state')).json();refresh()}
-$('inventoryFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const r=await post('/api/inventory',{text:await f.text()});await load();notice('Imported '+r.count+' equipment entries. Previous inventory replaced.')}catch(err){notice(err.message)}e.target.value=''};
+$('inventoryFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const r=await post('/api/inventory',{text:await f.text()});referenceInventoryId=null;await load();notice('Imported '+r.count+' equipment entries. Previous inventory replaced.')}catch(err){notice(err.message)}e.target.value=''};
 $('catalogFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const r=await post('/api/catalog',JSON.parse(await f.text()));await load();notice('Upserted '+r.count+' catalog records.')}catch(err){notice(err.message)}e.target.value=''};
 for(const id of ['search','container','character'])$(id).oninput=render;
 $('base').onchange=updateMods;

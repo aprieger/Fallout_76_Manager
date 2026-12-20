@@ -138,3 +138,9 @@ python -m fallout_manager.cli --db fallout.sqlite build-catalog
 ```
 
 Back up the database first; a rebuild creates another full catalog snapshot and therefore requires additional disk space. If the database is elsewhere, replace `fallout.sqlite` with its path. Unsupported collection layouts, conditions, dependency rules and unresolved target keyword cases remain excluded; a missing choice does not establish that an effect cannot be crafted in game.
+
+## Inspect a game-data trace
+
+Select a catalog item and optional mods in the stat simulator, then choose **Inspect game-data trace**. Default template roots, curve provenance, indexed links, raw operations and unresolved conditions are available in the trace. Use **Compare with this item in simulator** on an imported item to add its card as a manually selected reference; this does not establish an identity or installed-mod match. Fractional exported display range is preserved on new inventory imports when present.
+
+To index ammo, projectile, explosion, effect and leveled-item records added to this version, run **Refresh game data** with your local game files. Previous inventories are not replaced. The trace is partial and does not validate legendary eligibility, final damage, mod operation order, archive overrides or range conversion. See [Milestone 2 trace notes](docs/MILESTONE_2_TRACE.md).
