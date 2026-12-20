@@ -132,6 +132,11 @@ async function project(){
         if(data.observed_card)details.append(el('p','Manually selected inventory reference: '+data.observed_card.name+' · exported damage '+fmt(data.observed_card.stats?.damage)+' · exported display range '+fmt(data.observed_card.stats?.display_range_exported)+'; matching base and installed mods unverified.'));
         for(const curve of data.curves)details.append(el('p',curve.field+' → '+curve.form_id+' · '+(curve.path||'archive entry unresolved')+' · selected level point '+fmt(curve.point)));
         for(const link of data.links.filter(x=>x.kind==='default template include'||x.kind==='user-selected catalog mod'))details.append(el('p',link.kind+' → '+link.to+' · '+link.status));
+        if(data.legendary_distributions){
+          const dist=el('details');dist.append(el('summary',data.legendary_distributions.matches.length+' legendary distribution paths · structural evidence only'));
+          dist.append(el('p','These records reference lists containing the base. They do not confirm crafting eligibility, drop probability, or mod compatibility. Conditions and templates remain unresolved.'));
+          const list=el('ul');for(const m of data.legendary_distributions.matches)list.append(el('li',(m.editor_id||m.form_id)+' → '+m.path.map(n=>n.editor_id||n.form_id).join(' → ')));dist.append(list);details.append(dist);
+        }
         if(data.range?.raw_max_range!=null)details.append(el('p','Raw reach '+fmt(data.range.raw_reach)+' · min range '+fmt(data.range.raw_min_range)+' · max range '+fmt(data.range.raw_max_range)+' · projectile range '+fmt(data.range.projectile_range)+' (raw units; no card conversion established)'));
         const blockers=el('details');blockers.append(el('summary',data.blockers.length+' unresolved items'));const list=el('ul');for(const b of data.blockers)list.append(el('li',b));blockers.append(list);details.append(blockers);
         const raw=el('details');raw.append(el('summary','Full record links, operations and provenance'));const pre=el('pre',JSON.stringify(data,null,2));pre.style.whiteSpace='pre-wrap';pre.style.overflowWrap='anywhere';raw.append(pre);details.append(raw);out.append(details);button.remove();

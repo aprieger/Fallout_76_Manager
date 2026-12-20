@@ -23,3 +23,9 @@ Treat raw WEAP min/max, raw projectile range, melee reach, unrounded exported `w
 ## Remaining milestone work
 
 This is an initial diagnostic implementation, not completion of Milestone 2. The app does not yet establish verified compatible versus incompatible versus unknown for every mod; the existing target lists are partial candidates and rejections can mean unknown. Legendary collection eligibility and effect semantics remain unresolved. Full default replacement, all OMOD conditions and operators, level interpolation, ammo overrides, script effects, item-instance mapping and persisted manually confirmed configurations are not implemented. Controlled same-build observations are still needed for range and final card/combat values. Trace output reports partial status and blockers instead of implying those behaviors have been proven.
+
+## Legendary distribution paths
+
+The full trace includes structural paths from an `LGDI` applicable item list through supported `LVLI` and `FLST` entries to the selected base. Recent-form-version LVLI records use four-byte `LVLO` references. Older layouts, conditions and malformed lists are flagged as incomplete. A list path is evidence that a distribution record references a base; it does **not** confirm crafting eligibility, a specific legendary mod, drop chance or conditions. The trace does not change the eligibility of any option. Archive override order remains unknown.
+
+In the supplied refreshed database, `LegendaryItems_Weapons_Ranged_Rank1` (`LGDI 00417C42`) refers to `LegendaryItems_LL_Weapons_Ranged_All` (`LVLI 00417C45`), whose list includes `WEAP 00004822`. The trace finds 25 structural LGDI paths to that weapon, including reward-specific entries; their conditions remain unresolved and should not be treated as 25 independent crafting authorities.
