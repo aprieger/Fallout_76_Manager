@@ -126,3 +126,15 @@ The server must run on the machine with the game files. It defaults to localhost
 The application now retains each inventory import and a local copy of the original export. The inspector labels the active import date; existing inventory from before the upgrade is marked date unknown. Game refresh creates a catalog snapshot and does not reimport inventory. The simulator identifies the catalog snapshot used and continues to label its estimates partial. Source hashes do not establish the game build or archive precedence.
 
 Before the first launch after updating, stop the server and back up your database. Retained imports and full catalog/raw/curve snapshots increase database size and can make refreshes take longer. Keep the database and its backups private: inventory exports may contain character information. Detailed upgrade, rollback, provenance and current limitations are in [the data contracts](docs/MILESTONE_1_DATA_CONTRACTS.md).
+
+### Legendary crafting candidates
+
+Some `LGDI` records reference legendary crafting mod collections instead of individual mods. The catalog builder follows supported standard crafting collections and matches their attachment point and target keywords against the equipment. Those matches are shown as **eligibility unverified**, not confirmed workbench options: applicable item lists, restrictions, archive overrides and other game rules may still exclude an option. Check the in-game workbench before relying on a candidate. Selected candidate effects are intentionally **not applied** to projected stats; a warning appears in the simulator and the API reports them under `unverified_mods`. No legendary DPS or state-dependent effect is calculated by this feature.
+
+After updating, use **Refresh game data** or stop the server and rebuild from the raw records already stored in the database:
+
+```powershell
+python -m fallout_manager.cli --db fallout.sqlite build-catalog
+```
+
+Back up the database first; a rebuild creates another full catalog snapshot and therefore requires additional disk space. If the database is elsewhere, replace `fallout.sqlite` with its path. Unsupported collection layouts, conditions, dependency rules and unresolved target keyword cases remain excluded; a missing choice does not establish that an effect cannot be crafted in game.

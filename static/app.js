@@ -92,7 +92,7 @@ function updateMods(){
     }
     for(const [slot,mods] of slots){
       const label=el('label',mods[0].slot_label || slot), sel=el('select');sel.className='modSelect';sel.add(new Option('Default',''));
-      for(const m of mods)sel.add(new Option(m.name+(m.effects_unresolved?' · partial effects':''),m.id));sel.onchange=project;label.append(sel);$('modFields').append(label);
+      for(const m of mods)sel.add(new Option(m.name+(m.compatibility_status==='unverified_candidate'?' · eligibility unverified; effects not applied':m.effects_unresolved?' · partial effects':''),m.id));sel.onchange=project;label.append(sel);$('modFields').append(label);
     }
   }
   project();
@@ -104,6 +104,8 @@ async function project(){
     const res=await post('/api/simulate',{base:value.startsWith('catalog:')?value.slice(8):value,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean),level:Number($('simLevel').value)});
     if(seq!==request)return;
     out.replaceChildren(el('h3','Projected stats'));
+    const uncertain=[...document.querySelectorAll('.modSelect')].map(x=>state.catalog.find(m=>m.id===x.value)).filter(m=>m?.compatibility_status==='unverified_candidate');
+    if(uncertain.length)out.append(el('p','Unverified legendary choices: '+uncertain.map(m=>m.name).join(', ')+'. Confirm eligibility in the game. Their effects are not included in these stats.'));
     const snap=res.provenance?.catalog_snapshot;
     out.append(el('p','Partial estimate · catalog '+(snap ? '#'+snap.id+' ('+(snap.created_at ? new Date(snap.created_at).toLocaleString() : 'date unknown')+')' : 'snapshot unknown')+' · game build and load order not verified.'));
     if(res.range?.status==='estimated'){

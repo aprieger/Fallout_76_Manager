@@ -70,6 +70,23 @@ def pair_filters(record, tag):
         out.extend(struct.iter_unpack("<III", data))
     return out
 
+def collection_children(record):
+    """Decode the OMOD include array; fail closed on unsupported layouts."""
+    data = first(record, "DATA")
+    if record.get("form_version", 0) < 107 or len(data) < 28:
+        raise ValueError("Unsupported collection layout")
+    count, properties = struct.unpack_from("<II", data)
+    start = len(data) - count * 7 - properties * 24
+    if count > 1000 or properties or start != 28:
+        raise ValueError("Collection contains unknown fields or properties")
+    children = []
+    for i in range(count):
+        fid, level, optional, select = struct.unpack_from("<IBBB", data, start + i * 7)
+        if level or optional not in (0, 1) or select not in (0, 1):
+            raise ValueError("Unsupported collection include")
+        children.append(fid)
+    return children
+
 def mod_effects(record):
     data = first(record, "DATA")
     if record.get("form_version", 0) < 192 or len(data) < 20:
@@ -206,13 +223,71 @@ def build(conn, source):
                     if inc and not any(kw in base["keywords"] for kw in inc): continue
                     if any(kw in base["keywords"] for kw in exc): continue
                     targets.setdefault((mid, "legendary", str(slot+1)), set()).add(base["id"])
+    # Game crafting LGDI records may reference OMOD collections rather than
+    # individual mods, and their applicable lists may not be indexed. Offer
+    # conservative keyword/slot matches as explicitly unverified candidates;
+    # a collection membership is not proof of workbench eligibility.
+    candidate_targets = {}
+    referenced = set()
+    for record in raw.values():
+        if record["signature"] != "LGDI":
+            continue
+        data = first(record, "BNAM")
+        if len(data) % 8:
+            continue
+        referenced.update(mid for _, mid in struct.iter_unpack("<II", data))
+    for fid in referenced:
+        collection = mods.get(fid)
+        if not collection or not collection["flags"] & 0x80:
+            continue
+        match = re.fullmatch(r"modcol_Legendary_Crafting_(Weapon|Armor|PowerArmor)([1-4])",
+                             collection.get("editor_id", ""), re.I)
+        if not match:
+            continue
+        category, star = match.group(1).lower(), match.group(2)
+        expected_kind = {"weapon":"weapon", "armor":"armor", "powerarmor":"power_armor"}[category]
+        header = mod_header(collection)
+        if not header or not header[1]:
+            continue
+        try:
+            children = collection_children(collection)
+        except ValueError:
+            continue
+        for mid in children:
+            mod = mods.get(mid)
+            if not mod or not mod["flags"] & 0x10 or mod["flags"] & (4 | 0x80 | 0x100 | 0x200):
+                continue
+            mod_type = mod_header(mod)
+            if not mod_type or mod_type[1] != header[1] or mod_type[0] not in (b"WEAP", b"ARMO"):
+                continue
+            try:
+                required = words(mod, "MNAM")
+                if not required or words(mod, "FNAM") or words(mod, "DNAM") or words(mod, "ENAM"):
+                    continue
+            except ValueError:
+                continue
+            if any(field.get("tag") in ("XNAM", "VMAD") for field in mod.get("fields", [])):
+                continue
+            for bid, base in bases.items():
+                if (base["kind"] == expected_kind and base["signature"].encode() == mod_type[0]
+                    and header[1] in base["points"] and all(kw in base["keywords"] for kw in required)):
+                    candidate_targets.setdefault((mid, "legendary", star), set()).add(base["id"])
+    for key, ids in candidate_targets.items():
+        # Do not replace independently resolved entries with weaker candidates.
+        targets.setdefault(key, set()).update(ids)
     for (fid, kind, slot), ids in targets.items():
         r = mods[fid]
         effects, unresolved = mod_effects(r)
+        candidate = (fid, kind, slot) in candidate_targets
+        if candidate:
+            # Never apply effects from a candidate whose complete semantics are unknown.
+            effects, unresolved = [], True
         output.append({"id":f"{ident(fid)}:{kind}:{slot}", "kind":kind,
                        "name":r.get("name") or r["editor_id"], "slot":slot,
                        "targets":sorted(ids), "effects":effects, "effects_unresolved":unresolved,
                        "slot_label": (raw.get(int(slot.split(":")[1], 16), {}).get("editor_id") or slot)
                            if kind == "mod" else f"Legendary star {slot}",
-                       "source_form_id":f"{fid:08X}", "source":source})
+                       "source_form_id":f"{fid:08X}", "source":source,
+                       **({"compatibility_status":"unverified_candidate",
+                           "compatibility_note":"Collection, slot and keyword match; in-game eligibility and effects are not verified."} if candidate else {})})
     return {"schema":1, "version":source, "records":output}

@@ -119,9 +119,14 @@ def serve(database, host, port):
                                 estimated_base = dict(base, stats=dict(base.get("stats", {}), damage=point))
                                 estimate = sim.calculate(estimated_base, mods)
                                 stats["damage_curve_estimate"] = estimate["damage"]
+                        candidate_mods = [{"id":mod["id"], "name":mod["name"],
+                                           "compatibility_status":mod["compatibility_status"],
+                                           "effects_applied":False} for mod in mods
+                                          if mod.get("compatibility_status") == "unverified_candidate"]
                         self.reply(200, {"stats": stats, "curve_found": point is not None, "partial": True, "range":range_result,
                                          "provenance":db.provenance(conn), "model_revision":"legacy-sim-1",
-                                         "status":"partial", "assumptions":["Catalog effects and runtime conditions are incomplete."]})
+                                         "status":"partial", "unverified_mods":candidate_mods,
+                                         "assumptions":["Catalog effects and runtime conditions are incomplete."]})
                     elif path == "/api/kind":
                         kind = data["kind"]
                         if kind not in inventory.KINDS:
