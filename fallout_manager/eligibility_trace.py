@@ -5,6 +5,7 @@ not effective load order, distribution execution, crafting rules or game behavio
 """
 import json
 import struct
+from . import condition_details
 
 MAX_NODES = 3000
 MAX_PATHS = 12
@@ -159,7 +160,7 @@ def inspect(conn,base,mod):
     except (KeyError,ValueError,TypeError):
         result['issues'].append('Base or mod lacks an indexed ESM identity');result['incomplete_scan']=True;return result
     raw={}
-    for row in conn.execute("SELECT data FROM raw_records WHERE source=? AND signature IN ('LGDI','LVLI','FLST','OMOD','WEAP','ARMO','COBJ','CNDF')",(source,)):
+    for row in conn.execute("SELECT data FROM raw_records WHERE source=? AND signature IN ('LGDI','LVLI','FLST','OMOD','WEAP','ARMO','COBJ','CNDF','ENTM','GLOB','KYWD')",(source,)):
         r=json.loads(row[0]);raw[r['form_id']]=r
     result['index_coverage']={'condition_forms_indexed':any(r.get('signature')=='CNDF' for r in raw.values())}
     if not result['index_coverage']['condition_forms_indexed']:
@@ -235,6 +236,7 @@ def inspect(conn,base,mod):
             result['scan_summary'][key]=None
         result['issues'].append('Legendary distribution lists were not searched for this ordinary mod. Recipe and OMOD conditions remain unevaluated.')
         result['incomplete_scan']=True
+        condition_details.annotate(result,raw)
         return result
     for rec in raw.values():
         if rec.get('signature')!='LGDI':continue
@@ -272,4 +274,5 @@ def inspect(conn,base,mod):
     if not result['matches']:
         result['issues'].append('No linked distribution path was found; this does not establish incompatibility.')
     result['incomplete_scan'] |= not keyword_complete
+    condition_details.annotate(result,raw)
     return result

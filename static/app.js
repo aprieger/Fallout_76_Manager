@@ -174,6 +174,7 @@ async function project(){
           detail.append(el('p','These are indexed record relationships. List, recipe, and mod conditions are not evaluated; a match does not confirm eligibility.'));
           const list=el('ul');for(const d of trace.matches){const n=d.item_list_evidence.paths.length;list.append(el('li',(d.lgdi_editor_id||d.lgdi_form_id)+' · '+n+' item-list path(s) · '+d.mod_collection_evidence.length+' linked mod root(s) · '+d.filters.length+' filter(s)'));}detail.append(list);
           for(const r of trace.recipes){detail.append(el('p','Recipe '+(r.editor_id||r.form_id)+' · '+r.raw_conditions_and_requirements.length+' raw requirement field(s)'));
+            for(const field of r.raw_conditions_and_requirements){const c=field.condition_details;if(c)detail.append(el('p','Condition '+c.function_name+' · reference '+(c.parameter1?.editor_id||c.parameter1?.form_id||'unknown')+' · not evaluated'));}
             for(const source of r.learn_recipe_from||[])detail.append(el('p','Recipe learning source: '+(source.editor_id||source.form_id||'unresolved')+(source.same_as_selected_base?' · references selected base':'')+'. This does not establish attachment eligibility.'));}
           if(ordinary)detail.append(el('p','Legendary distribution lists were not searched for this ordinary mod. Recipe and mod conditions are not evaluated.'));
           else if(trace.incomplete_scan)detail.append(el('p','The legendary distribution scan is incomplete; missing paths do not establish incompatibility.'));
