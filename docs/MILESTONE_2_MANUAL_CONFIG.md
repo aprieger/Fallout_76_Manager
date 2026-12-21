@@ -1,0 +1,9 @@
+# Manual inventory selections
+
+From an imported item's inspector choose **Compare with this item in simulator**, then select its catalog base, level and known mods. Confirm the checkbox and choose **Save manual selection**. The selection is a user's recorded choice, not automatic identification or proof of compatibility. Slots without a selected mod are unknown; they are not certified as installed factory defaults. Unknown or unlisted catalog options cannot currently be saved through this flow. The item's observed export values remain separate from calculations.
+
+A selection is tied to the inventory import ID and item row, plus the active catalog snapshot. Reimporting creates a new inventory snapshot; saved selections remain attached to the old import and are not carried over by name or reused row number. After a catalog refresh the selection is marked stale and cannot be loaded automatically; review and confirm it again. The active-selection view does not yet offer a history browser or automatic rematching.
+
+Schema version 2 adds the configuration table transactionally. Before upgrading, stop the server and back up the database using the procedure in `MILESTONE_1_DATA_CONTRACTS.md`; restoring an old backup discards changes after that backup. Existing inventory, catalog and snapshots are preserved on upgrade. User-selected configurations do not establish the game build, installed-mod semantics, runtime operation order or legendary compatibility.
+
+The inventory importer now keeps `weight`, `weightInStash`, `weaponDisplayAccuracy`, `weaponDisplayRange` and `itemValue` as distinct exported fields where present. Reimport to capture newly supported fields; old observations are not rewritten. These export fields may reflect different contexts or player effects, so no field is automatically substituted for another or for an in-game card value.

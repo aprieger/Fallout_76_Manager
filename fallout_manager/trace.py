@@ -17,7 +17,7 @@ def build(conn, base, mods, level):
     result = {'status':'partial', 'base':None, 'level':level, 'configuration':{
         'selected_mod_ids':[m['id'] for m in mods], 'selection':'user_selected',
         'default_replacement':'unresolved', 'inventory_mapping':'not established'},
-        'records':[], 'links':[], 'operations':[], 'curves':[], 'blockers':[],
+        'records':[], 'links':[], 'operations':[], 'curves':[], 'effects':[], 'unassociated_effect_fields':[], 'blockers':[],
         'provenance':None, 'range':{}, 'observed_card':None}
     from . import db
     result['provenance'] = db.provenance(conn)
@@ -59,6 +59,76 @@ def build(conn, base, mods, level):
         return result
     result['base']={'form_id':_id(base_id),'signature':weapon.get('signature'),'name':base.get('name'),
                     'raw_stats':base.get('stats',{}),'kind':base.get('kind')}
+    visited_enchantments = set()
+    def trace_enchantment(fid, effect):
+        if fid in visited_enchantments:return
+        visited_enchantments.add(fid)
+        current=None
+        for field in effect.get('fields',[]):
+            tag=field.get('tag')
+            if tag=='EFID':
+                blob=bytes.fromhex(field['hex'])
+                if len(blob)!=4:
+                    result['blockers'].append(f'ENCH {_id(fid)} EFID has an unsupported layout.');current=None;continue
+                target=struct.unpack('<I',blob)[0]
+                current={'enchantment_id':_id(fid),'magic_effect_id':_id(target),
+                         'effect_data':[], 'conditions':[], 'status':'unresolved'}
+                result['effects'].append(current)
+                if target:
+                    magic=link(fid,target,'ENCH effect','MGEF')
+                    if magic and magic.get('signature')=='MGEF':
+                        current['magic_effect_editor_id']=magic.get('editor_id')
+                        current['magic_effect_fields']=[{'tag':f['tag'],'raw_hex':f['hex']} for f in magic.get('fields',[])
+                            if f.get('tag') in ('DATA','DNAM','CTDA','CIS1','CIS2','VMAD')]
+                        mdata=_fields(magic,'DATA')
+                        if magic.get('form_version',0)>=164 and len(mdata)==1 and len(mdata[0])>=144:
+                            perk_id=struct.unpack_from('<I',mdata[0],140)[0]
+                            if perk_id:
+                                perk=link(target,perk_id,'MGEF.DATA perk to apply','PERK',{'offset':140,'form_version_min':164})
+                                if perk and perk.get('signature')=='PERK':
+                                    current['linked_perk']={'form_id':_id(perk_id),'editor_id':perk.get('editor_id'),
+                                        'fields':[{'tag':f['tag'],'raw_hex':f['hex']} for f in perk.get('fields',[])
+                                                  if f.get('tag') in ('DATA','PRKE','PRKF','EPFT','EPFB','EPFD','CTDA','CIS1','CIS2')]}
+                                    result['blockers'].append(f'Linked PERK {_id(perk_id)} effect and conditions are not interpreted.')
+                        else:
+                            result['blockers'].append(f'MGEF {_id(target)} DATA version/layout not supported for perk link.')
+                result['blockers'].append(f'ENCH {_id(fid)} effect magnitudes, conditions and runtime effects are not interpreted.')
+            elif tag in ('EFIT','CTDA','CIS1','CIS2','CVT0','MAGA','MAGF'):
+                if current is None:
+                    result['unassociated_effect_fields'].append({'enchantment_id':_id(fid),'tag':tag,'raw_hex':field['hex']})
+                    result['blockers'].append(f'ENCH {_id(fid)} has unassociated {tag} data.');continue
+                bucket='conditions' if tag in ('CTDA','CIS1','CIS2') else 'effect_data'
+                current[bucket].append({'tag':tag,'raw_hex':field['hex']})
+                blob=bytes.fromhex(field['hex'])
+                if tag=='EFIT' and effect.get('form_version',0)>=183 and len(blob)==16:
+                    effect_id,magnitude,area,duration=struct.unpack('<IfII',blob)
+                    if math.isfinite(magnitude):
+                        current['decoded_efit']={'effect_id':effect_id,'magnitude':magnitude,'area':area,'duration':duration,'status':'raw_interpreted'}
+                elif tag in ('CVT0','MAGA'):
+                    if len(blob)!=4:
+                        result['blockers'].append(f'ENCH {_id(fid)} {tag} link has unsupported layout.');continue
+                    ref=struct.unpack('<I',blob)[0]
+                    if not ref:continue
+                    expected='CURV' if tag=='CVT0' else 'AVIF'
+                    linked=link(fid,ref,'ENCH effect '+tag,expected,{'magic_effect_id':current['magic_effect_id']})
+                    current.setdefault('effect_links',[]).append({'field':tag,'form_id':_id(ref),'expected':expected,
+                        'status':'indexed' if linked and linked.get('signature')==expected else 'unresolved'})
+                    if tag=='CVT0' and linked and linked.get('signature')=='CURV':
+                        paths=[]
+                        for curve_tag in ('JASF','CRVE'):
+                            for data in _fields(linked,curve_tag):
+                                try:paths.append(curves.key(data.rstrip(b'\0').decode('ascii')))
+                                except (UnicodeError,ValueError):pass
+                        matches=[]
+                        for path in set(paths):
+                            row=conn.execute('SELECT source_sha256,file_sha256,points FROM curve_tables WHERE path=?',(path,)).fetchone()
+                            if row:matches.append((path,row))
+                        if len(matches)==1:
+                            path,row=matches[0]
+                            current['effect_curve']={'form_id':_id(ref),'path':path,'source_sha256':row[0],
+                                'sha256':row[1],'points':json.loads(row[2]),'input_semantics':'unresolved'}
+                        else:
+                            result['blockers'].append(f'ENCH {_id(fid)} curve {_id(ref)} has no unique indexed archive entry.')
     def enchantment(origin, rec):
         for value in _fields(rec, 'EITM'):
             if len(value) != 4:
@@ -67,11 +137,7 @@ def build(conn, base, mods, level):
             if not fid: continue
             effect=link(origin,fid,'EITM enchantment','ENCH')
             if effect and effect.get('signature')=='ENCH':
-                for efid in _fields(effect,'EFID'):
-                    if len(efid)==4:
-                        target=struct.unpack('<I',efid)[0]
-                        if target: link(fid,target,'ENCH effect','MGEF')
-                    else: result['blockers'].append(f'ENCH {_id(fid)} EFID has an unsupported layout.')
+                trace_enchantment(fid,effect)
     enchantment(base_id, weapon)
     if weapon.get('signature') == 'WEAP':
         ds=_fields(weapon,'DNAM')
@@ -166,7 +232,9 @@ def build(conn, base, mods, level):
                     'step_or_curve_hex':raw[20:24].hex(),'interpretation':'unresolved'})
                 if raw[0] in (4, 6):
                     ref=struct.unpack_from('<I',raw,12)[0]
-                    if ref: link(fid,ref,'OMOD property FormID',None,{'property':struct.unpack_from('<H',raw,8)[0]})
+                    if ref:
+                        referenced=link(fid,ref,'OMOD property FormID',None,{'property':prop})
+                        if referenced and referenced.get('signature')=='ENCH':trace_enchantment(ref,referenced)
                 ref=struct.unpack_from('<I',raw,20)[0]
                 if ref: link(fid,ref,'OMOD property curve','CURV')
                 result['blockers'].append(f'OMOD {_id(fid)} property semantics/order are not fully resolved.')

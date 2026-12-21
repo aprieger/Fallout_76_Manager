@@ -45,7 +45,10 @@ def parse_inventory(raw):
                 if damage: stats["damage_types"] = damage
                 if resist: stats["resistances"] = resist
                 for key, source in (("damage", "damage"), ("fire_rate", "weaponDisplayRateOfFire"),
-                                    ("display_range_exported", "weaponDisplayRange")):
+                                    ("display_range_exported", "weaponDisplayRange"),
+                                    ("display_accuracy_exported", "weaponDisplayAccuracy"),
+                                    ("weight_in_stash_exported", "weightInStash"),
+                                    ("item_value_exported", "itemValue")):
                     if isinstance(item.get(source), (int, float)):
                         stats[key] = item[source]
                 stats["weight"] = item.get("weight")

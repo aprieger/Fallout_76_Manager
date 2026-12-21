@@ -34,7 +34,7 @@ def serve(database, host, port):
                     conn = db.connect(database, initialize=False)
                     try:
                         self.reply(200, {"inventory": db.inventory(conn), "catalog": db.catalog(conn),
-                                         "provenance":db.provenance(conn)})
+                                         "provenance":db.provenance(conn), "configurations":db.configurations(conn)})
                     finally:
                         conn.close()
                 except sqlite3.OperationalError:
@@ -69,6 +69,9 @@ def serve(database, host, port):
                             raise ValueError("No supported equipment found; existing inventory preserved")
                         import_id = db.save_inventory(conn, items, data["text"])
                         self.reply(200, {"count": len(items), "import_id":import_id})
+                    elif path == "/api/configuration":
+                        saved_at = db.save_configuration(conn, data)
+                        self.reply(200, {"confirmed_at":saved_at})
                     elif path == "/api/catalog":
                         db.import_catalog(conn, data, {"origin":"catalog_import", "game_build":None,
                                                        "load_order":None, "extractor_revision":None})

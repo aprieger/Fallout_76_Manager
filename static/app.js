@@ -3,7 +3,7 @@ const kinds = {weapon:'Weapons', armor:'Armor', power_armor:'Power armor'};
 let state = {inventory:[], catalog:[]}, kind = 'weapon', selected = null, request = 0;
 let referenceInventoryId = null;
 const fmt = n => n !== null && n !== undefined && n !== '' && Number.isFinite(Number(n)) ? Number(n).toLocaleString(undefined,{maximumFractionDigits:1}) : '—';
-const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects', curve_point:'Curve point at selected level', damage_curve_estimate:'Damage estimate with supported mods', raw_max_range:'Raw maximum range (game units)', range_estimate:'Estimated displayed range', display_range_exported:'Exported display range (unrounded)'};
+const labels = {'$CAPACITY':'Magazine', '$APCost':'AP cost', '$rng':'Range', '$acc':'Accuracy', '$ROF':'Displayed fire rate', '$ATTACKMODE':'Attack mode', damage:'Damage / attack', fire_rate:'Displayed fire rate', attacks_per_second:'Attacks / second', dps:'Estimated DPS', dr:'Physical resistance', weight:'Weight', physical_resistance:'Physical resistance', legendary_description:'Legendary effects', curve_point:'Curve point at selected level', damage_curve_estimate:'Damage estimate with supported mods', raw_max_range:'Raw maximum range (game units)', range_estimate:'Estimated displayed range', display_range_exported:'Exported display range (unrounded)', display_accuracy_exported:'Exported display accuracy', weight_in_stash_exported:'Exported stash weight', item_value_exported:'Exported item value'};
 function el(tag, text, cls) {const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls;return n}
 function statRows(target, stats, catalog = false) {
   target.replaceChildren();
@@ -17,7 +17,7 @@ function statRows(target, stats, catalog = false) {
       continue;
     }
     if(typeof value==='object')continue;
-    const row=el('div',undefined,'stat');row.append(el('span',catalog && key==='damage'?'Raw base damage':labels[key]||key),el('b',typeof value==='number'?(key==='range_estimate'?Math.round(value).toString():fmt(value)):String(value).replace(/^\$/,'')));target.append(row);
+    const row=el('div',undefined,'stat');row.append(el('span',catalog && key==='damage'?'Raw base damage':!catalog && key==='weight'?'Exported weight':labels[key]||key),el('b',typeof value==='number'?(key==='range_estimate'?Math.round(value).toString():fmt(value)):String(value).replace(/^\$/,'')));target.append(row);
   }
 }
 function observed(item) {
@@ -74,6 +74,22 @@ function inspect(i){
   body.append(el('p','DPS is a firing-only approximation; reloads, target and conditional effects are not modeled.'));
   const stats=el('div');statRows(stats,observed(i));body.append(stats);
   const use=el('button','Compare with this item in simulator');use.onclick=()=>{referenceInventoryId=i.id;$('simKind').value=i.kind;$('baseSearch').value=i.name;populateBases();updateMods();notice('Select the base and installed mods manually. This item is a comparison reference, not a confirmed match.');document.querySelector('.simulator').scrollIntoView({behavior:'smooth'})};body.append(use);
+  const saved=(state.configurations||[]).find(c=>c.item_id===i.id);
+  if(saved){
+    const stale=saved.catalog_snapshot_id!==state.provenance?.catalog_snapshot?.id;
+    body.append(el('p','Saved manual selection · '+(stale?'catalog changed; review required':'catalog snapshot #'+saved.catalog_snapshot_id)+' · unspecified slots are unknown.'));
+    const loadButton=el('button','Load saved selection');loadButton.disabled=stale;
+    loadButton.onclick=()=>{
+      const base=state.catalog.find(x=>x.id===saved.base_id && x.kind===i.kind);
+      const mods=saved.mod_ids.map(id=>state.catalog.find(m=>m.id===id && m.targets?.includes(saved.base_id)));
+      if(!base || mods.some(m=>!m)){notice('Saved selection is no longer available. Select the base and mods again.');return}
+      referenceInventoryId=i.id;$('simKind').value=i.kind;$('baseSearch').value='';populateBases();$('base').value='catalog:'+base.id;$('simLevel').value=saved.level;updateMods();
+      const selects=[...document.querySelectorAll('.modSelect')];
+      if(mods.some(m=>!selects.some(s=>[...s.options].some(o=>o.value===m.id)))){notice('Some saved mods cannot be restored; review the selection.');return}
+      for(const m of mods){const sel=selects.find(s=>[...s.options].some(o=>o.value===m.id));sel.value=m.id}
+      project();notice('Loaded your manual selection; it has not been validated against the game.');document.querySelector('.simulator').scrollIntoView({behavior:'smooth'});
+    };body.append(loadButton);
+  }
   const label=el('label','Equipment category '), select=el('select');
   for(const [k,v] of Object.entries(kinds))select.add(new Option(v,k));select.value=i.kind;
   select.onchange=async()=>{try{await post('/api/kind',{id:i.id,kind:select.value});await load();inspect(state.inventory.find(x=>x.id===i.id))}catch(e){notice(e.message)}};
@@ -119,6 +135,25 @@ async function project(){
     if(base.source && !res.curve_found)out.append(el('p','No exact curve point found for this level.'));
     if(!Object.keys(res.stats).length)out.append(el('p','No decoded stats available for this record.'));
     const stats=el('div');statRows(stats,res.stats,true);out.append(stats);
+    const selectedItem=state.inventory.find(i=>i.id===referenceInventoryId && i.kind===base.kind);
+    if(selectedItem){
+      const box=el('label');const confirm=el('input');confirm.type='checkbox';
+      box.append(confirm,document.createTextNode(' I selected this base and these mods for '+selectedItem.name+'. Unspecified slots remain unknown.'));
+      const save=el('button','Save manual selection');save.type='button';
+      save.onclick=async()=>{
+        if(!confirm.checked){notice('Check the confirmation before saving.');return}
+        const imp=state.provenance?.inventory_import, snapshot=state.provenance?.catalog_snapshot;
+        if(!imp || !snapshot){notice('An active inventory import and catalog snapshot are required.');return}
+        save.disabled=true;
+        try{
+          const payload={item_id:selectedItem.id,import_id:imp.id,catalog_snapshot_id:snapshot.id,base_id:base.id,level:Number($('simLevel').value),mod_ids:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean),confirmed:true};
+          const result=await post('/api/configuration',payload);
+          state.configurations=[...(state.configurations||[]).filter(c=>c.item_id!==selectedItem.id),{...payload,confirmed_at:result.confirmed_at}];
+          save.disabled=false;notice('Manual selection saved for this inventory import; game compatibility is not confirmed.');
+        }
+        catch(e){notice(e.message);save.disabled=false}
+      };out.append(box,save);
+    }
     const check=el('details');check.append(el('summary','Check another mod’s compatibility evidence'));
     check.append(el('p','Search any catalog mod. An absent match may be unknown; this check does not select the mod or confirm in-game crafting.'));
     const search=el('input');search.placeholder='Enter at least two characters';const choices=el('select');
@@ -145,6 +180,11 @@ async function project(){
         for(const link of data.links.filter(x=>x.kind==='default template include'||x.kind==='user-selected catalog mod'))details.append(el('p',link.kind+' → '+link.to+' · '+link.status));
         for(const a of data.attachment_evidence?.selected||[]){
           details.append(el('p',(a.name||a.form_id)+' · selected attachment point '+(a.header?.attach_point||'unknown')+' · matching default roots '+(a.same_slot_defaults.join(', ')||'none established')+' · game eligibility and replacement unknown.'));
+        }
+        if(data.effects?.length){
+          const effects=el('details');effects.append(el('summary',data.effects.length+' enchantment effect records · not applied'));
+          effects.append(el('p','These are linked source records. Effect values, conditions and runtime behavior are unresolved.'));
+          const list=el('ul');for(const e of data.effects)list.append(el('li','ENCH '+e.enchantment_id+' → MGEF '+e.magic_effect_id+' '+(e.magic_effect_editor_id||'')+(e.linked_perk?' → PERK '+e.linked_perk.form_id+' '+(e.linked_perk.editor_id||''):'')+(e.effect_curve?' · curve '+e.effect_curve.path+' (input unresolved)':'')+' · '+e.conditions.length+' condition field(s)'));effects.append(list);details.append(effects);
         }
         if(data.legendary_distributions){
           const dist=el('details');dist.append(el('summary',data.legendary_distributions.matches.length+' legendary distribution paths · structural evidence only'));

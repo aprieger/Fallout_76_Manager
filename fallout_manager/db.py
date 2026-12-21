@@ -4,7 +4,7 @@ import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -29,6 +29,24 @@ def connect(path, initialize=True):
             return db
         if locked_version > SCHEMA_VERSION:
             raise ValueError("Database schema is newer than this application")
+        if locked_version == 0:
+            _migrate_legacy(db)
+            locked_version = 1
+        if locked_version == 1:
+            db.execute("""CREATE TABLE inventory_configurations (
+                import_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+                base_id TEXT NOT NULL, level INTEGER NOT NULL, mod_ids TEXT NOT NULL,
+                catalog_snapshot_id INTEGER NOT NULL, confirmed_at TEXT NOT NULL,
+                PRIMARY KEY(import_id,item_id))""")
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        db.commit()
+    except Exception:
+        db.rollback()
+        db.close()
+        raise
+    return db
+
+def _migrate_legacy(db):
         script = """
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -83,13 +101,52 @@ def connect(path, initialize=True):
             db.execute("INSERT INTO snapshot_catalog SELECT ?,id,kind,data,version FROM catalog", (sid,))
             db.execute("INSERT INTO snapshot_raw_records SELECT ?,source,form_id,signature,data FROM raw_records", (sid,))
             db.execute("INSERT INTO snapshot_curves SELECT ?,path,source,source_sha256,file_sha256,points FROM curve_tables", (sid,))
-        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-        db.commit()
+
+def configurations(db):
+    rows=db.execute("""SELECT c.* FROM inventory_configurations c
+        JOIN inventory_imports i ON c.import_id=i.id WHERE i.active=1""")
+    return [{**dict(r), 'mod_ids':json.loads(r['mod_ids'])} for r in rows]
+
+def save_configuration(conn, data):
+    if data.get('confirmed') is not True:
+        raise ValueError('Explicit confirmation is required')
+    item_id, import_id, snapshot_id, level = (data.get(k) for k in ('item_id','import_id','catalog_snapshot_id','level'))
+    if any(type(v) is not int for v in (item_id,import_id,snapshot_id,level)) or not 1 <= level <= 1000:
+        raise ValueError('Invalid item, import, snapshot or level')
+    base_id=data.get('base_id'); mod_ids=data.get('mod_ids')
+    if not isinstance(base_id,str) or not isinstance(mod_ids,list) or len(mod_ids)>100 or any(not isinstance(m,str) for m in mod_ids) or len(set(mod_ids))!=len(mod_ids):
+        raise ValueError('Invalid configuration')
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        imp=conn.execute('SELECT id FROM inventory_imports WHERE active=1').fetchone()
+        snap=conn.execute('SELECT id FROM catalog_snapshots WHERE active=1').fetchone()
+        if not imp or imp[0]!=import_id or not snap or snap[0]!=snapshot_id:
+            raise ValueError('Inventory or catalog changed; reload and confirm again')
+        item=conn.execute('SELECT data FROM inventory WHERE id=?',(item_id,)).fetchone()
+        base=conn.execute('SELECT data FROM catalog WHERE id=?',(base_id,)).fetchone()
+        if not item or not base:raise ValueError('Inventory item or base no longer exists')
+        observed=json.loads(item[0]);selected=json.loads(base[0])
+        if selected.get('kind') not in ('weapon','armor','power_armor') or observed.get('kind')!=selected.get('kind'):
+            raise ValueError('Base and inventory item categories differ')
+        slots=set()
+        for mid in mod_ids:
+            row=conn.execute('SELECT data FROM catalog WHERE id=?',(mid,)).fetchone()
+            mod=json.loads(row[0]) if row else {}
+            if mod.get('kind') not in ('mod','legendary') or base_id not in mod.get('targets',[]):
+                raise ValueError('Mod is absent from the base catalog target list; eligibility may be unknown')
+            slot=(mod['kind'],mod.get('slot'))
+            if slot in slots:raise ValueError('Duplicate mod slot')
+            slots.add(slot)
+        stamp=now()
+        conn.execute('''INSERT INTO inventory_configurations VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(import_id,item_id) DO UPDATE SET base_id=excluded.base_id,level=excluded.level,
+            mod_ids=excluded.mod_ids,catalog_snapshot_id=excluded.catalog_snapshot_id,confirmed_at=excluded.confirmed_at''',
+            (import_id,item_id,base_id,level,json.dumps(mod_ids),snapshot_id,stamp))
+        conn.commit()
+        return stamp
     except Exception:
-        db.rollback()
-        db.close()
+        conn.rollback()
         raise
-    return db
 
 def save_inventory(db, items, source_text=None):
     with db:
