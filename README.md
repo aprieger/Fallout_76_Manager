@@ -152,3 +152,5 @@ Select an inventory item and choose **Compare with this item in simulator**. Sel
 ### Trace applicable lists and conditions
 
 In **Check another mod’s compatibility evidence**, inspect the related item-list paths, mod collections, raw filters and directly linked recipes. The trace is evidence only and does not evaluate whether conditions pass. Refresh game data to attempt to index newly supported condition-form (`CNDF`) records. See [applicable-list trace notes](docs/MILESTONE_2_APPLICABLE_LIST_TRACE.md).
+
+The compatibility evidence checker searches catalog matches for the selected base by default. Turn on **Include other / unknown targets** to inspect other records. A catalog match is still unverified; the game may apply additional rules. Search options include the target names and Form ID because different mods can share the same display name. The checker does not attach a mod to the simulated build.

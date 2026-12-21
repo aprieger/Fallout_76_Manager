@@ -1,0 +1,7 @@
+# Ordinary mod evidence
+
+The compatibility checker treats non-legendary OMOD records separately from legendary distribution records. For an ordinary mod, it reports directly linked COBJ recipes, raw conditions and requirements, and the recipe's `GNAM` **Learn Recipe From** references when present. It reports whether a referenced Form ID equals the manually selected base. These are structural observations from the indexed source; they do not establish attachment eligibility, learned status, conditions, runtime behavior or effective load order.
+
+Legendary `LGDI` lists are not searched in the ordinary-mod diagnostic path. This is a deliberately scoped trace, not a finding that an ordinary mod can never appear in a distribution. Diagnostic counters for an unperformed search are null. Legendary mods continue to use the existing distribution search. `status: unknown` means the current app has not verified eligibility, even when catalog, slot, keyword and recipe records agree. Absence of a recipe is also not evidence of incompatibility.
+
+In the supplied indexed snapshot, `WEAP 00004822` and ordinary `OMOD 0005E63F` (True Short Barrel) share the catalog attachment-point and raw target-keyword observations; COBJ `0011607B` creates that OMOD, and the COBJ `GNAM` learning-source reference points to `WEAP 00004822`. This relationship was traced from the records and is not a workbench validation.

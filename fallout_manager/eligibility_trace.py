@@ -207,13 +207,35 @@ def inspect(conn,base,mod):
             except ValueError:continue
             if len(b)!=4 or struct.unpack('<I',b)[0]!=mod_id:continue
             links=condition_links(rec,'RCND')
+            learning_sources=[]
+            for gnam in _fields(rec,'GNAM'):
+                try: gb=bytes.fromhex(gnam['hex'])
+                except ValueError: gb=b''
+                if len(gb)!=4:
+                    learning_sources.append({'raw_hex':gnam['hex'],'status':'unsupported_layout'});continue
+                learned_from=struct.unpack('<I',gb)[0]
+                if not learned_from:continue
+                target=raw.get(learned_from)
+                learning_sources.append({'form_id':_id(learned_from),
+                    'signature':target.get('signature') if target else None,
+                    'editor_id':target.get('editor_id') if target else None,
+                    'same_as_selected_base':learned_from==base_id,
+                    'status':'indexed' if target else 'not_indexed',
+                    'meaning':'recipe learning source; attachment eligibility not established'})
             result['recipes'].append({'form_id':_id(rec['form_id']),'editor_id':rec.get('editor_id'),
                 'form_version':rec.get('form_version'),'created_object':_id(mod_id),
                 'raw_conditions_and_requirements':_raw(rec,('CTDA','CIS1','CIS2','VMAD','RCND','BNAM','LRNM','GNAM','FVPA','RECF','CIFK')),
-                'condition_form_links':links,'status':'structural_relationship_only'})
+                'condition_form_links':links,'learn_recipe_from':learning_sources,'status':'structural_relationship_only'})
             if any(x['status']!='indexed' for x in links):result['incomplete_scan']=True
-    result['scan_summary']={'distribution_count':0,'malformed_distributions':0,'unresolved_mod_roots':0,
+    result['scan_summary']={'distribution_scan':'searched','distribution_count':0,'malformed_distributions':0,'unresolved_mod_roots':0,
                             'incomplete_item_lists':0}
+    if mod.get('kind')=='mod' and type(mrec.get('flags')) is int and not (mrec['flags'] & 0x10):
+        result['scan_summary']['distribution_scan']='not_searched_ordinary_mod'
+        for key in ('distribution_count','malformed_distributions','unresolved_mod_roots','incomplete_item_lists'):
+            result['scan_summary'][key]=None
+        result['issues'].append('Legendary distribution lists were not searched for this ordinary mod. Recipe and OMOD conditions remain unevaluated.')
+        result['incomplete_scan']=True
+        return result
     for rec in raw.values():
         if rec.get('signature')!='LGDI':continue
         result['scan_summary']['distribution_count']+=1

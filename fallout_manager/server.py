@@ -39,7 +39,7 @@ def serve(database, host, port):
                         conn.close()
                 except sqlite3.OperationalError:
                     self.reply(503, {"error": "Database temporarily busy. Please try again."})
-            elif path in ("/", "/app.js", "/style.css"):
+            elif path in ("/", "/app.js", "/mod_search.js", "/style.css"):
                 file = STATIC / ("index.html" if path == "/" else path[1:])
                 self.reply(200, file.read_bytes(), mimetypes.guess_type(file)[0] or "text/plain")
             else:

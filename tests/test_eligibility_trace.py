@@ -70,4 +70,21 @@ class EligibilityTraceTests(unittest.TestCase):
         self.assertEqual(node['conditions'][0]['tag'],'VMAD');self.assertEqual(node['edge']['conditions'],[])
         self.assertFalse(r['index_coverage']['condition_forms_indexed'])
 
+    def test_ordinary_mod_uses_recipe_learning_source_without_legendary_scan(self):
+        self.put(weapon(1,100,[]));self.put(mod(3,77))
+        self.put(entry('COBJ',9,[('CNAM',u32(3)),('GNAM',u32(1)),('FVPA',b'materials')]))
+        choice={'id':'mod','kind':'mod','source_form_id':'00000003'}
+        r=eligibility_trace.inspect(self.c,self.base(),choice)
+        self.assertEqual(r['scan_summary']['distribution_scan'],'not_searched_ordinary_mod')
+        self.assertIsNone(r['scan_summary']['distribution_count'])
+        self.assertEqual(r['recipes'][0]['learn_recipe_from'][0]['form_id'],'00000001')
+        self.assertTrue(r['recipes'][0]['learn_recipe_from'][0]['same_as_selected_base'])
+        self.assertEqual(r['status'],'unknown')
+        self.assertFalse(any('No linked distribution path' in i for i in r['issues']))
+
+    def test_legendary_flag_is_not_skipped_even_if_catalog_kind_says_mod(self):
+        self.put(weapon(1,100,[]));x=mod(3,77);x['flags']=0x10;self.put(x)
+        r=eligibility_trace.inspect(self.c,self.base(),{'id':'x','kind':'mod','source_form_id':'00000003'})
+        self.assertEqual(r['scan_summary']['distribution_scan'],'searched')
+
 if __name__=='__main__':unittest.main()
