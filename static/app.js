@@ -157,14 +157,22 @@ async function project(){
     const check=el('details');check.append(el('summary','Check another mod’s compatibility evidence'));
     check.append(el('p','Search any catalog mod. An absent match may be unknown; this check does not select the mod or confirm in-game crafting.'));
     const search=el('input');search.placeholder='Enter at least two characters';const choices=el('select');
-    const checkButton=el('button','Check mod');checkButton.type='button';const answer=el('p');
+    const checkButton=el('button','Check mod');checkButton.type='button';const answer=el('p');const evidence=el('div');
     search.oninput=()=>{choices.replaceChildren(new Option('Select a mod',''));const term=search.value.trim().toLowerCase();if(term.length<2)return;
       for(const m of state.catalog.filter(m=>['mod','legendary'].includes(m.kind)&&m.name.toLowerCase().includes(term)).slice(0,100))choices.add(new Option(m.name+' · '+(m.slot_label||m.slot),m.id));};
     checkButton.onclick=async()=>{if(!choices.value){answer.textContent='Select a mod first.';return}checkButton.disabled=true;
-      try{const result=await post('/api/compatibility',{base:base.id,mod:choices.value});const m=result.evidence.selected[0];
+      try{evidence.replaceChildren();const result=await post('/api/compatibility',{base:base.id,mod:choices.value});const m=result.evidence.selected[0];
         answer.textContent='Status: '+result.status.replaceAll('_',' ')+' · attachment point: '+(m?.header?.attach_point||'unknown')+' · default match: '+(m?.same_slot_defaults?.join(', ')||'none established')+'. Game eligibility remains unknown.';
+        const trace=result.item_list_and_condition_trace;
+        if(trace){const detail=el('details');detail.append(el('summary',trace.matches.length+' distribution records · '+trace.recipes.length+' related recipes'));
+          detail.append(el('p','These are indexed record relationships. List, recipe, and mod conditions are not evaluated; a match does not confirm eligibility.'));
+          const list=el('ul');for(const d of trace.matches){const n=d.item_list_evidence.paths.length;list.append(el('li',(d.lgdi_editor_id||d.lgdi_form_id)+' · '+n+' item-list path(s) · '+d.mod_collection_evidence.length+' linked mod root(s) · '+d.filters.length+' filter(s)'));}detail.append(list);
+          for(const r of trace.recipes)detail.append(el('p','Recipe '+(r.editor_id||r.form_id)+' · '+r.raw_conditions_and_requirements.length+' raw requirement field(s)'));
+          if(trace.incomplete_scan)detail.append(el('p','The scan is incomplete; missing paths do not establish incompatibility.'));
+          if(trace.index_coverage && !trace.index_coverage.condition_forms_indexed)detail.append(el('p','No condition forms are indexed. Refresh game data with the updated app to attempt to index them.'));
+          const raw=el('details');raw.append(el('summary','View paths and raw conditions'));const pre=el('pre',JSON.stringify(trace,null,2));pre.style.whiteSpace='pre-wrap';pre.style.overflowWrap='anywhere';raw.append(pre);detail.append(raw);evidence.append(detail);}
       }catch(e){answer.textContent=e.message}finally{checkButton.disabled=false}};
-    check.append(search,choices,checkButton,answer);out.append(check);
+    check.append(search,choices,checkButton,answer,evidence);out.append(check);
     const button=el('button','Inspect game-data trace');button.type='button';
     button.onclick=async()=>{
       button.disabled=true;

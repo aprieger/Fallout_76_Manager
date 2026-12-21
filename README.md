@@ -148,3 +148,7 @@ To index ammo, projectile, explosion, effect and leveled-item records added to t
 ### Save a manually selected inventory configuration
 
 Select an inventory item and choose **Compare with this item in simulator**. Select the catalog base and known mods, check the confirmation and save. The inspector can load that selection while the same inventory import and catalog snapshot remain active. Unspecified slots and actual in-game eligibility are not confirmed. Reimports do not automatically carry selections forward; a changed catalog requires review and reconfirmation. This upgrade adds schema version 2: back up the database before starting the updated app. See [manual configuration notes](docs/MILESTONE_2_MANUAL_CONFIG.md).
+
+### Trace applicable lists and conditions
+
+In **Check another mod’s compatibility evidence**, inspect the related item-list paths, mod collections, raw filters and directly linked recipes. The trace is evidence only and does not evaluate whether conditions pass. Refresh game data to attempt to index newly supported condition-form (`CNDF`) records. See [applicable-list trace notes](docs/MILESTONE_2_APPLICABLE_LIST_TRACE.md).

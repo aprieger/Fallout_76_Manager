@@ -5,7 +5,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
-from . import db, inventory, sim, curves, refresh, range_model, trace, attachment_evidence
+from . import db, inventory, sim, curves, refresh, range_model, trace, attachment_evidence, eligibility_trace
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MAX_BODY = 32 * 1024 * 1024
@@ -93,6 +93,7 @@ def serve(database, host, port):
                         else:
                             status = 'unknown'
                         self.reply(200, {'status':status, 'evidence':result,
+                                         'item_list_and_condition_trace':eligibility_trace.inspect(conn,base,mod),
                                          'provenance':db.provenance(conn),
                                          'note':'Record checks do not confirm actual game crafting rules.'})
                     elif path in ("/api/simulate", "/api/trace"):
