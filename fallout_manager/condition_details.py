@@ -3,6 +3,7 @@
 Function IDs and parameter kinds follow the vendored xEdit FO76 definitions.
 No condition, operator, OR group, or player-owned state is evaluated here.
 """
+import math
 import struct
 
 FUNCTIONS={
@@ -21,12 +22,39 @@ FUNCTIONS={
 }
 MAX_DEPTH=8
 MAX_NESTED=100
+OPERATORS={0:'equal',32:'not_equal',64:'greater',96:'greater_or_equal',128:'less',160:'less_or_equal'}
+RUN_ON={0:'subject',1:'target',2:'reference',3:'combat_target',4:'linked_reference',5:'quest_alias',
+        6:'package_data',7:'event_data',9:'command_target',10:'event_camera_reference',11:'my_killer',
+        12:'active_players',13:'potential_players',14:'player_teammates',15:'target_list',16:'instance_owner'}
+
+def describe_layout(layout):
+    """Decode xEdit's CTDA type byte; never evaluate the game condition."""
+    if layout.get('status')!='raw_layout_only' or type(layout.get('type_byte')) is not int:
+        return {'status':'unsupported','evaluation':'unknown'}
+    typ=layout['type_byte']
+    if not 0<=typ<=255:return {'status':'unsupported','evaluation':'unknown'}
+    flags={'or_flag':bool(typ&1),'use_aliases':bool(typ&2),'use_global':bool(typ&4),
+           'use_package_data':bool(typ&8),'swap_subject_target':bool(typ&16)}
+    result={'status':'raw_interpreted','operator':OPERATORS.get(typ&224),
+            'flags':flags,'run_on':RUN_ON.get(layout.get('run_on')),
+            'evaluation':'unknown','comparison':{'status':'unsupported'}}
+    try:comparison=bytes.fromhex(layout.get('comparison_raw_hex',''))
+    except (ValueError,TypeError):comparison=b''
+    if len(comparison)==4:
+        if flags['use_global']:
+            result['comparison']={'status':'global_reference','form_id':f'{struct.unpack("<I",comparison)[0]:08X}'}
+        else:
+            number=struct.unpack('<f',comparison)[0]
+            if math.isfinite(number):result['comparison']={'status':'literal','value':number}
+    if result['operator'] is None:result['status']='unsupported_operator'
+    return result
 
 def annotate(tree, records):
     """Annotate CTDA layout objects in-place; preserve all raw fields."""
     budget=[0]
     def decode(field, ancestry, depth):
         layout=field.get('layout',{})
+        field['condition_structure']=describe_layout(layout)
         spec=FUNCTIONS.get(layout.get('function_id'))
         if not spec:return
         name,expected,state=spec
@@ -64,7 +92,7 @@ def annotate(tree, records):
                 decode(value,set(),0)
             # Do not revisit the annotations just inserted; recursion is bounded in decode.
             for k,v in list(value.items()):
-                if k!='condition_details':walk(v)
+                if k not in ('condition_details','condition_structure'):walk(v)
         elif isinstance(value,list):
             for v in value:walk(v)
     walk(tree)

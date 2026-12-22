@@ -9,3 +9,9 @@ The compatibility evidence trace recognizes selected xEdit function IDs and para
 The extractor includes ENTM entitlement records on the next game-data refresh. A preexisting database works but may report references missing until refreshed; absence can also be due to an unavailable source or override. A refresh creates another complete snapshot. Back up the database and allow adequate disk space. New records and existing conditions contain game metadata; do not treat their presence as evidence of your personal account entitlements.
 
 The ordinary-mod trace skips the legendary distribution search and identifies direct crafting recipes and their `GNAM` recipe-learning sources separately. This is a scoped search, not proof an ordinary mod cannot occur in any distribution. Legendary selections still use the existing distribution tracing path. All compatibility results remain unverified or unknown until the relevant rules and real game build are validated.
+
+## Condition type and comparison fields
+
+The diagnostic structurally decodes the CTDA type byte using the vendored xEdit FO76/common definitions. It reports the comparison operator, OR flag, alias/package/global/swap flags, run-on code and whether the comparison bytes encode a finite literal or a global reference. Unknown operators and malformed/non-finite values remain unsupported. This does not evaluate an individual condition, infer OR-group boundaries or determine player ownership, recipe status, effective globals or runtime behavior; the evaluation status remains unknown.
+
+For example, in the supplied indexed snapshot, the recipe `co_mod_Melee_Grip_Baton_Agile` contains `HasEntitlement` and `HasLearnedRecipe` conditions with OR flags and literal comparisons to 1, run on subject. These are raw-record observations; they are not proof that either condition passes or that the player can attach the mod.

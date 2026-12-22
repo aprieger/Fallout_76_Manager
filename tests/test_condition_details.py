@@ -9,6 +9,25 @@ def condition(function,ref=0):
 def field(raw):return eligibility_trace._field({'tag':'CTDA','hex':raw.hex()})
 
 class ConditionDetailsTests(unittest.TestCase):
+    def test_ctda_type_bits_and_literal_comparisons_are_structural_only(self):
+        ops={0:'equal',32:'not_equal',64:'greater',96:'greater_or_equal',128:'less',160:'less_or_equal'}
+        for bit,name in ops.items():
+            with self.subTest(operator=name):
+                b=bytearray(condition(853,8));b[0]=bit|1;struct.pack_into('<f',b,4,1.0);struct.pack_into('<I',b,20,1)
+                item=field(bytes(b));condition_details.annotate(item,{})
+                info=item['condition_structure'];self.assertEqual(info['operator'],name)
+                self.assertTrue(info['flags']['or_flag']);self.assertEqual(info['run_on'],'target')
+                self.assertEqual(info['comparison'],{'status':'literal','value':1.0})
+                self.assertEqual(info['evaluation'],'unknown');self.assertEqual(item['condition_details']['evaluation'],'unknown')
+    def test_global_and_unsupported_values_are_not_guessed(self):
+        b=bytearray(condition(853,8));b[0]=4;struct.pack_into('<I',b,4,0x1234)
+        item=field(bytes(b));condition_details.annotate(item,{})
+        self.assertEqual(item['condition_structure']['comparison'],{'status':'global_reference','form_id':'00001234'})
+        b[0]=192;item=field(bytes(b));condition_details.annotate(item,{})
+        self.assertEqual(item['condition_structure']['status'],'unsupported_operator')
+        self.assertIsNone(item['condition_structure']['operator'])
+        b[0]=0;struct.pack_into('<f',b,4,float('nan'));item=field(bytes(b));condition_details.annotate(item,{})
+        self.assertEqual(item['condition_structure']['comparison']['status'],'unsupported')
     def test_player_state_remains_unknown_even_when_record_is_indexed(self):
         rec=entry('COBJ',8,[]);item=field(condition(853,8));condition_details.annotate(item,{8:rec})
         info=item['condition_details'];self.assertEqual(info['function_name'],'HasLearnedRecipe')
