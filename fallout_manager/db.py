@@ -4,7 +4,7 @@ import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -38,6 +38,25 @@ def connect(path, initialize=True):
                 base_id TEXT NOT NULL, level INTEGER NOT NULL, mod_ids TEXT NOT NULL,
                 catalog_snapshot_id INTEGER NOT NULL, confirmed_at TEXT NOT NULL,
                 PRIMARY KEY(import_id,item_id))""")
+            locked_version = 2
+        if locked_version == 2:
+            # These tables index existing snapshot records; raw source data stays in
+            # snapshot_catalog and snapshot_raw_records, without duplicating it.
+            db.execute('''CREATE TABLE snapshot_equipment (
+                snapshot_id INTEGER NOT NULL, catalog_id TEXT NOT NULL,
+                kind TEXT NOT NULL, PRIMARY KEY(snapshot_id,catalog_id))''')
+            db.execute('''CREATE TABLE snapshot_mods (
+                snapshot_id INTEGER NOT NULL, catalog_id TEXT NOT NULL,
+                classification TEXT NOT NULL, PRIMARY KEY(snapshot_id,catalog_id))''')
+            db.execute('''CREATE TABLE compatibility_evidence (
+                snapshot_id INTEGER NOT NULL, equipment_id TEXT NOT NULL,
+                mod_id TEXT NOT NULL, revision TEXT NOT NULL, status TEXT NOT NULL,
+                checked_at TEXT NOT NULL, evidence TEXT NOT NULL,
+                PRIMARY KEY(snapshot_id,equipment_id,mod_id,revision))''')
+            db.execute("""INSERT INTO snapshot_equipment SELECT snapshot_id,id,kind
+                FROM snapshot_catalog WHERE kind IN ('weapon','armor','power_armor')""")
+            db.execute("""INSERT INTO snapshot_mods SELECT snapshot_id,id,kind
+                FROM snapshot_catalog WHERE kind IN ('mod','legendary')""")
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         db.commit()
     except Exception:
@@ -176,7 +195,35 @@ def snapshot_catalog(db, metadata, source_schema="main"):
         ("snapshot_raw_records", "raw_records", "source,form_id,signature,data"),
         ("snapshot_curves", "curve_tables", "path,source,source_sha256,file_sha256,points")):
         db.execute(f"INSERT INTO {target} SELECT ?,{cols} FROM {source_schema}.{source}", (sid,))
+    db.execute("""INSERT INTO snapshot_equipment SELECT snapshot_id,id,kind FROM snapshot_catalog
+                  WHERE snapshot_id=? AND kind IN ('weapon','armor','power_armor')""", (sid,))
+    db.execute("""INSERT INTO snapshot_mods SELECT snapshot_id,id,kind FROM snapshot_catalog
+                  WHERE snapshot_id=? AND kind IN ('mod','legendary')""", (sid,))
     return sid
+
+def save_compatibility_evidence(conn, snapshot_id, base_id, mod_id, revision, status, evidence):
+    """Store only a trace from the still-active snapshot; never infer eligibility."""
+    if snapshot_id is None:
+        return False
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        active=conn.execute('SELECT id FROM catalog_snapshots WHERE active=1').fetchone()
+        base=conn.execute('SELECT 1 FROM snapshot_equipment WHERE snapshot_id=? AND catalog_id=?',
+                          (snapshot_id,base_id)).fetchone()
+        mod=conn.execute('SELECT 1 FROM snapshot_mods WHERE snapshot_id=? AND catalog_id=?',
+                         (snapshot_id,mod_id)).fetchone()
+        if not active or active[0]!=snapshot_id or not base or not mod:
+            conn.rollback()
+            return False
+        conn.execute('''INSERT OR REPLACE INTO compatibility_evidence
+            (snapshot_id,equipment_id,mod_id,revision,status,checked_at,evidence)
+            VALUES (?,?,?,?,?,?,?)''',
+            (snapshot_id,base_id,mod_id,revision,status,now(),json.dumps(evidence,allow_nan=False)))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
 
 def inventory(db):
     return [dict(json.loads(r["data"]), id=r["id"]) for r in db.execute("SELECT * FROM inventory")]

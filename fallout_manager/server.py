@@ -77,6 +77,9 @@ def serve(database, host, port):
                                                        "load_order":None, "extractor_revision":None})
                         self.reply(200, {"count": len(data["records"])})
                     elif path == "/api/compatibility":
+                        # Use one SQLite read snapshot for the catalog and all raw
+                        # records, even if a refresh publishes concurrently.
+                        conn.execute('BEGIN')
                         catalog = {x["id"]: x for x in db.catalog(conn)}
                         base = catalog.get(data.get("base"))
                         mod = catalog.get(data.get("mod"))
@@ -92,9 +95,19 @@ def serve(database, host, port):
                             status = 'catalog_candidate_unverified'
                         else:
                             status = 'unknown'
+                        details=eligibility_trace.inspect(conn,base,mod)
+                        provenance=db.provenance(conn)
+                        snapshot=provenance.get('catalog_snapshot')
+                        snapshot_id=snapshot['id'] if snapshot else None
+                        conn.commit()
+                        stored=db.save_compatibility_evidence(conn,snapshot_id,base['id'],mod['id'],
+                            'structural-trace-1',status,{'attachment':result,'eligibility':details})
                         self.reply(200, {'status':status, 'evidence':result,
-                                         'item_list_and_condition_trace':eligibility_trace.inspect(conn,base,mod),
-                                         'provenance':db.provenance(conn),
+                                         'item_list_and_condition_trace':details,
+                                         'provenance':provenance,
+                                         'evidence_storage':{'saved':stored,'snapshot_id':snapshot_id,
+                                             'revision':'structural-trace-1',
+                                             'scope':'base_and_mod_only_no_selected_configuration'},
                                          'note':'Record checks do not confirm actual game crafting rules.'})
                     elif path in ("/api/simulate", "/api/trace"):
                         bases = {"inventory:" + str(x["id"]): x for x in db.inventory(conn)}
