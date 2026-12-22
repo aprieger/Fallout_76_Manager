@@ -76,6 +76,9 @@ def serve(database, host, port):
                         db.import_catalog(conn, data, {"origin":"catalog_import", "game_build":None,
                                                        "load_order":None, "extractor_revision":None})
                         self.reply(200, {"count": len(data["records"])})
+                    elif path == "/api/compatibility/observation":
+                        observation_id=db.save_compatibility_observation(conn,data)
+                        self.reply(200, {'id':observation_id,'status':'user_reported_attached'})
                     elif path == "/api/compatibility":
                         # Use one SQLite read snapshot for the catalog and all raw
                         # records, even if a refresh publishes concurrently.
@@ -99,12 +102,14 @@ def serve(database, host, port):
                         provenance=db.provenance(conn)
                         snapshot=provenance.get('catalog_snapshot')
                         snapshot_id=snapshot['id'] if snapshot else None
+                        observations=db.compatibility_observations(conn,snapshot_id,base['id'],mod['id'])
                         conn.commit()
                         stored=db.save_compatibility_evidence(conn,snapshot_id,base['id'],mod['id'],
                             'structural-trace-1',status,{'attachment':result,'eligibility':details})
                         self.reply(200, {'status':status, 'evidence':result,
                                          'item_list_and_condition_trace':details,
                                          'provenance':provenance,
+                                         'observations':observations,
                                          'evidence_storage':{'saved':stored,'snapshot_id':snapshot_id,
                                              'revision':'structural-trace-1',
                                              'scope':'base_and_mod_only_no_selected_configuration'},

@@ -170,6 +170,22 @@ async function project(){
         const keywords=m?.keyword_evidence||[], present=keywords.filter(x=>x.present_on_base===true).length, absent=keywords.filter(x=>x.present_on_base===false).length;
         answer.textContent='Checked: '+selectedLabel+' · Status: '+result.status.replaceAll('_',' ')+' · attachment point: '+(m?.header?.attach_point||'unknown')+' · default match: '+(m?.same_slot_defaults?.join(', ')||'none established')+(keywords.length?' · raw target-keyword evidence: '+present+' present, '+absent+' absent':'')+'. Keyword presence is not a full compatibility rule; game eligibility remains unknown.';
         if(result.evidence_storage) evidence.append(el('p',result.evidence_storage.saved?'Evidence saved for this game-data snapshot.':'Evidence was not saved: no active snapshot, or game data changed during the check. Run the check again after refresh.'));
+        const observed=el('details');observed.append(el('summary','In-game attachment observations ('+(result.observations||[]).length+')'));
+        observed.append(el('p','A successful attachment is evidence for the recorded build and configuration. This is a user report; it does not prove general compatibility or evaluate other conditions.'));
+        for(const o of result.observations||[])observed.append(el('p','Reported attached · build '+o.game_build+' · configuration: '+o.configuration+(o.notes?' · '+o.notes:'')));
+        const build=el('input');build.placeholder='Game build (for example, 1.7.28.16)';
+        const config=el('textarea');config.placeholder='Exact observed item and installed configuration, including level, defaults and other mods; describe anything unknown';
+        const notes=el('textarea');notes.placeholder='Optional notes or evidence reference';
+        const confirmLabel=el('label'), confirmObserved=el('input');confirmObserved.type='checkbox';
+        confirmLabel.append(confirmObserved,document.createTextNode(' I personally observed this exact mod attached to this item in game, and identified both records.'));
+        const saveObservation=el('button','Record observed attachment');saveObservation.type='button';
+        saveObservation.onclick=async()=>{if(!confirmObserved.checked){notice('Confirm the exact item and mod before recording.');return}
+          saveObservation.disabled=true;
+          try{await post('/api/compatibility/observation',{snapshot_id:result.provenance?.catalog_snapshot?.id,base_id:base.id,mod_id:selectedId,game_build:build.value,configuration:config.value,notes:notes.value,confirmed:true});
+            notice('Observation recorded for this snapshot. Run Check mod to see it.');saveObservation.disabled=false;}
+          catch(err){notice(err.message);saveObservation.disabled=false}};
+        if(result.evidence_storage?.saved)observed.append(build,config,notes,confirmLabel,saveObservation);
+        evidence.append(observed);
         const trace=result.item_list_and_condition_trace;
         if(trace){const ordinary=trace.scan_summary?.distribution_scan==='not_searched_ordinary_mod';const detail=el('details');detail.append(el('summary',ordinary?trace.recipes.length+' related crafting recipe(s)':trace.matches.length+' distribution records · '+trace.recipes.length+' related recipes'));
           detail.append(el('p','These are indexed record relationships. List, recipe, and mod conditions are not evaluated; a match does not confirm eligibility.'));

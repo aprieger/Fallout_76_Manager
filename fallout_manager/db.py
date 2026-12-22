@@ -4,7 +4,7 @@ import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -57,6 +57,15 @@ def connect(path, initialize=True):
                 FROM snapshot_catalog WHERE kind IN ('weapon','armor','power_armor')""")
             db.execute("""INSERT INTO snapshot_mods SELECT snapshot_id,id,kind
                 FROM snapshot_catalog WHERE kind IN ('mod','legendary')""")
+            locked_version = 3
+        if locked_version == 3:
+            db.execute('''CREATE TABLE compatibility_observations (
+                id INTEGER PRIMARY KEY, snapshot_id INTEGER NOT NULL,
+                equipment_id TEXT NOT NULL, mod_id TEXT NOT NULL,
+                game_build TEXT NOT NULL, configuration TEXT NOT NULL,
+                outcome TEXT NOT NULL, notes TEXT NOT NULL, recorded_at TEXT NOT NULL)''')
+            db.execute('''CREATE INDEX compatibility_observation_lookup ON compatibility_observations
+                (snapshot_id,equipment_id,mod_id)''')
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         db.commit()
     except Exception:
@@ -224,6 +233,42 @@ def save_compatibility_evidence(conn, snapshot_id, base_id, mod_id, revision, st
     except Exception:
         conn.rollback()
         raise
+
+def save_compatibility_observation(conn, data):
+    """Record a user's successful attachment report, not a general game rule."""
+    snapshot_id=data.get('snapshot_id')
+    base_id,mod_id=data.get('base_id'),data.get('mod_id')
+    build,configuration,notes=data.get('game_build'),data.get('configuration'),data.get('notes','')
+    if data.get('confirmed') is not True or type(snapshot_id) is not int:
+        raise ValueError('Confirm the observed attachment and select an active snapshot')
+    if any(not isinstance(x,str) or not x.strip() for x in (base_id,mod_id,build,configuration)):
+        raise ValueError('Base, mod, game build, and observed configuration are required')
+    if not isinstance(notes,str) or len(notes)>4000 or len(build)>100 or len(configuration)>4000:
+        raise ValueError('Observation text is too long or invalid')
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        active=conn.execute('SELECT id FROM catalog_snapshots WHERE active=1').fetchone()
+        if not active or active[0]!=snapshot_id:
+            raise ValueError('Game data changed; reload and check the observation again')
+        for table,ident in (('snapshot_equipment',base_id),('snapshot_mods',mod_id)):
+            if not conn.execute(f'SELECT 1 FROM {table} WHERE snapshot_id=? AND catalog_id=?',
+                                (snapshot_id,ident)).fetchone():
+                raise ValueError('The equipment or mod is not in the selected snapshot')
+        cursor=conn.execute('''INSERT INTO compatibility_observations
+            (snapshot_id,equipment_id,mod_id,game_build,configuration,outcome,notes,recorded_at)
+            VALUES (?,?,?,?,?,?,?,?)''',
+            (snapshot_id,base_id,mod_id,build.strip(),configuration.strip(),
+             'user_reported_attached',notes.strip(),now()))
+        conn.commit()
+        return cursor.lastrowid
+    except Exception:
+        conn.rollback()
+        raise
+
+def compatibility_observations(conn, snapshot_id, base_id, mod_id):
+    return [dict(row) for row in conn.execute('''SELECT id,game_build,configuration,outcome,notes,recorded_at
+        FROM compatibility_observations WHERE snapshot_id=? AND equipment_id=? AND mod_id=?
+        ORDER BY id DESC''',(snapshot_id,base_id,mod_id))]
 
 def inventory(db):
     return [dict(json.loads(r["data"]), id=r["id"]) for r in db.execute("SELECT * FROM inventory")]

@@ -45,7 +45,7 @@ class ConfigurationTests(unittest.TestCase):
     def test_version_one_database_migrates_transactionally(self):
         with tempfile.TemporaryDirectory() as t:
             path=str(Path(t)/'db.sqlite');c=db.connect(path);args=self.setup_data(c);c.execute('DROP TABLE inventory_configurations')
-            for table in ('snapshot_equipment','snapshot_mods','compatibility_evidence'):c.execute('DROP TABLE '+table)
+            for table in ('snapshot_equipment','snapshot_mods','compatibility_evidence','compatibility_observations'):c.execute('DROP TABLE '+table)
             c.execute('PRAGMA user_version=1');c.commit();c.close()
             c=db.connect(path);self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],db.SCHEMA_VERSION)
             self.assertEqual(db.inventory(c)[0]['name'],'Item');db.save_configuration(c,args)

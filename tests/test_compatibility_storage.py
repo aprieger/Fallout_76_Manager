@@ -64,4 +64,20 @@ class CompatibilityStorageTests(unittest.TestCase):
         kinds={row[0] for row in self.conn.execute('SELECT classification FROM snapshot_mods WHERE snapshot_id=?',(sid,))}
         self.assertEqual(kinds,{'mod','legendary'})
 
+    def test_observation_is_user_reported_and_snapshot_scoped(self):
+        data={'snapshot_id':self.sid,'base_id':self.base['id'],'mod_id':self.choice['id'],
+              'game_build':'1.7.28.16','configuration':'Level 45; other mods unknown',
+              'notes':'Attached at workbench','confirmed':True}
+        observation_id=db.save_compatibility_observation(self.conn,data)
+        found=db.compatibility_observations(self.conn,self.sid,self.base['id'],self.choice['id'])
+        self.assertEqual(found[0]['id'],observation_id)
+        self.assertEqual(found[0]['outcome'],'user_reported_attached')
+        self.assertEqual(found[0]['configuration'],data['configuration'])
+        for changes in ({'confirmed':False},{'game_build':''},{'configuration':''},{'mod_id':'missing'}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):db.save_compatibility_observation(self.conn,{**data,**changes})
+        with self.conn:new_id=db.snapshot_catalog(self.conn,{'origin':'refresh'})
+        self.assertEqual(db.compatibility_observations(self.conn,new_id,self.base['id'],self.choice['id']),[])
+        with self.assertRaises(ValueError):db.save_compatibility_observation(self.conn,data)
+
 if __name__=='__main__': unittest.main()
