@@ -6,4 +6,3 @@ __pycache__/
 *.ba2
 project_sources/
 .env
-development/
