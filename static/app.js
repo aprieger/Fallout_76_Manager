@@ -20,6 +20,29 @@ function statRows(target, stats, catalog = false) {
     const row=el('div',undefined,'stat');row.append(el('span',catalog && key==='damage'?'Raw base damage':!catalog && key==='weight'?'Exported weight':labels[key]||key),el('b',typeof value==='number'?(key==='range_estimate'?Math.round(value).toString():fmt(value)):String(value).replace(/^\$/,'')));target.append(row);
   }
 }
+function resultRows(target, values, fields) {
+  target.replaceChildren();
+  const keys=[...new Set([...Object.keys(fields||{}),...Object.keys(values||{})])];
+  for(const key of keys){
+    const field=fields?.[key]||{status:values?.[key] == null?'missing':'supported',reason:values?.[key] == null?'No value is available.':'Catalog value is available.'};
+    const row=el('div',undefined,'result-stat');
+    const title=el('strong',labels[key]||key);
+    let display='Unavailable';
+    if(values && Object.prototype.hasOwnProperty.call(values,key) && field.status!=='missing' && field.status!=='unsupported'){
+      const raw=values[key];
+      display=raw && typeof raw==='object' ? Object.entries(raw).map(([part,n])=>`${part==='1'?'Physical':'type '+part}: ${fmt(n)}`).join(' · ') : typeof raw==='number' ? fmt(raw) : String(raw);
+    }
+    const value=display;
+    row.append(title,el('b',value,'result-value'),el('span',field.status,'result-badge '+field.status));
+    if(field.reason)row.append(el('p',field.reason,'result-reason'));
+    target.append(row);
+  }
+  if(!keys.length)target.append(el('p','No fields are available for this result.','empty'));
+}
+function resultSection(title, values, fields){
+  const section=el('section',undefined,'result-section');section.append(el('h4',title));
+  const rows=el('div');resultRows(rows,values,fields);section.append(rows);return section;
+}
 function observed(item) {
   const s={...item.stats};
   if(item.kind==='weapon' && s.damage != null && Number.isFinite(Number(s.damage)) && Number(s.fire_rate)>0) {s.dps=Number(s.damage)*Number(s.fire_rate)/10;s.dps_estimated=true}
@@ -116,27 +139,37 @@ function updateMods(){
 }
 async function project(){
   const seq=++request, value=$('base').value, base=baseRecord(), out=$('projection');
-  if(!base){out.textContent='Select a base to view projected stats.';return}
+  if(!base){out.textContent='Select a base to view its available base stats and projection.';return}
+  out.replaceChildren(el('p','Updating result…','empty'));
   try{
     const res=await post('/api/simulate',{base:value.startsWith('catalog:')?value.slice(8):value,mods:[...document.querySelectorAll('.modSelect')].map(x=>x.value).filter(Boolean),level:Number($('simLevel').value)});
     if(seq!==request)return;
-    out.replaceChildren(el('h3','Projected stats'));
-    const uncertain=[...document.querySelectorAll('.modSelect')].map(x=>state.catalog.find(m=>m.id===x.value)).filter(m=>m?.compatibility_status==='unverified_candidate');
-    if(uncertain.length)out.append(el('p','Unverified legendary choices: '+uncertain.map(m=>m.name).join(', ')+'. Confirm eligibility in the game. Their effects are not included in these stats.'));
+    out.replaceChildren(el('h3',res.base.name+' · catalog result'));
     const snap=res.provenance?.catalog_snapshot;
-    out.append(el('p','Partial estimate · catalog '+(snap ? '#'+snap.id+' ('+(snap.created_at ? new Date(snap.created_at).toLocaleString() : 'date unknown')+')' : 'snapshot unknown')+' · game build and load order not verified.'));
-    if(res.range?.status==='estimated'){
-      const detail=el('details'); detail.append(el('summary','Range calculation'));
-      detail.append(el('p','Raw maximum '+fmt(res.range.raw_max)+' × attachment adjustments → '+fmt(res.range.adjusted_max)+' × '+res.range.factor+'. Estimate is provisional.'));
-      for(const op of res.range.operations)detail.append(el('p',(op.editor_id||op.form_id)+' · operation '+op.function+' · '+op.value));
-      out.append(detail);
-    } else if(res.range){out.append(el('p','Range estimate unavailable. '+res.range.blockers.join(' ')));}
-    if(base.source || res.partial)out.append(el('p','Curve estimates use supported mod effects. Runtime conditions and unsupported effects may change the result.'));
-    if(base.source && !res.curve_found)out.append(el('p','No exact curve point found for this level.'));
-    if(!Object.keys(res.stats).length)out.append(el('p','No decoded stats available for this record.'));
-    const stats=el('div');statRows(stats,res.stats,true);out.append(stats);
+    out.append(el('p','Catalog-derived values · '+(snap ? 'snapshot #'+snap.id+' ('+(snap.created_at ? new Date(snap.created_at).toLocaleString() : 'date unknown')+')' : 'snapshot unavailable')+' · game build and archive load order are not verified.'));
+    out.append(resultSection('Base values',res.base.values,res.base.fields));
+    const effectSection=el('section',undefined,'result-section');effectSection.append(el('h4','Selected effects and contributions'));
+    if(!res.effects?.length)effectSection.append(el('p','No mods selected; no selected effect contributed.','empty'));
+    for(const effect of res.effects||[]){
+      const item=el('article',undefined,'effect-result');
+      item.append(el('h5',effect.name+' · '+(effect.contributed?'contributed':'not applied')),el('p','Compatibility: '+effect.compatibility_status+' · '+effect.status),el('p',effect.compatibility_reason),el('p',effect.reason));
+      for(const detail of effect.effects||[])item.append(el('p',(detail.stat ? (labels[detail.stat]||detail.stat)+': ' : '')+detail.status+' · '+detail.reason));
+      effectSection.append(item);
+    }
+    out.append(effectSection);
+    out.append(resultSection('Projected values',res.projected.values,res.projected.fields));
+    const curve=res.projected.evidence?.curve;
+    if(curve){const evidence=el('section',undefined,'result-section');evidence.append(el('h4','Curve evidence'),el('p','Curve point · '+curve.status+' · '+curve.reason));
+      if(curve.point!==null&&curve.point!==undefined)evidence.append(el('p','Level '+curve.level+' point: '+fmt(curve.point)+' · '+(curve.path||'path unavailable')+' · source '+(curve.source||'unknown')+' · file SHA-256 '+(curve.file_sha256||'unknown')));
+      if(curve.damage_estimate!==undefined)evidence.append(el('p','Damage estimate from this curve point: '+fmt(curve.damage_estimate)+' · partial estimate; not a confirmed final stat.'));
+      out.append(evidence)}
+    const range=res.projected.evidence?.range;
+    if(range?.status==='estimated')out.append(el('p','Range estimate · raw maximum '+fmt(range.raw_max)+' × attachment adjustments → '+fmt(range.adjusted_max)+' × '+range.factor+'. Estimate is provisional.'));
+    else if(range)out.append(el('p','Range estimate unavailable. '+(range.blockers||[]).join(' ')));
     const selectedItem=state.inventory.find(i=>i.id===referenceInventoryId && i.kind===base.kind);
     if(selectedItem){
+      const observation=el('section',undefined,'result-section');observation.append(el('h4','Imported item-card observation · comparison only'),el('p',selectedItem.name+' · item identity and installed mods are not verified.'));
+      const observedStats=el('div');statRows(observedStats,observed(selectedItem));observation.append(observedStats);out.append(observation);
       const box=el('label');const confirm=el('input');confirm.type='checkbox';
       box.append(confirm,document.createTextNode(' I selected this base and these mods for '+selectedItem.name+'. Unspecified slots remain unknown.'));
       const save=el('button','Save manual selection');save.type='button';
@@ -232,7 +265,7 @@ async function project(){
         const raw=el('details');raw.append(el('summary','Full record links, operations and provenance'));const pre=el('pre',JSON.stringify(data,null,2));pre.style.whiteSpace='pre-wrap';pre.style.overflowWrap='anywhere';raw.append(pre);details.append(raw);out.append(details);button.remove();
       }catch(e){notice(e.message);button.disabled=false}
     };out.append(button);
-  }catch(e){if(seq===request)out.textContent=e.message}
+  }catch(e){if(seq===request){out.replaceChildren(el('p',e.message,'error'));}}
 }
 async function post(url,data){
   const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});

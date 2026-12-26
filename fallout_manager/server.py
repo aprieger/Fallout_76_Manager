@@ -153,41 +153,56 @@ def serve(database, host, port):
                                 result["blockers"].append("Inventory reference is manually selected for comparison; base identity and installed mods are not verified.")
                             self.reply(200, result)
                             return
-                        stats = sim.calculate(base, mods)
+                        result = sim.result(base, mods)
+                        result["contract_version"] = "result-1"
+                        result["configuration"] = {"base_id":base.get("id"), "level":data.get("level"),
+                                                    "selected_mod_ids":[mod.get("id") for mod in mods]}
+                        result["base"].update({"id":base.get("id"), "name":base.get("name"),
+                                               "kind":base.get("kind"), "source":base.get("source", "catalog")})
+                        result["projected"]["evidence"] = {}
                         # Range uses native records, not normalized OMOD operations.
                         if base.get("kind") == "weapon":
-                            stats.pop("range", None)
-                            raw_range = base.get("stats", {}).get("range")
-                            if raw_range is not None:
-                                stats["raw_max_range"] = raw_range
                             range_result = range_model.estimate(conn, base, mods)
                             if range_result["status"] == "estimated":
-                                stats["range_estimate"] = range_result["estimate"]
+                                result["projected"]["values"]["range_estimate"] = range_result["estimate"]
+                                result["projected"]["fields"]["range_estimate"] = {
+                                    "status":"partial", "reason":"Experimental conversion; archive overrides and runtime behavior are unverified.",
+                                    "contributed":bool(range_result.get("operations"))}
+                                result["base"]["fields"].setdefault("range_estimate", {
+                                    "status":"missing", "reason":"No unmodified displayed-range estimate is available."})
+                            else:
+                                result["projected"]["fields"]["range_estimate"] = {
+                                    "status":"unsupported", "reason":"Range estimate unavailable. " + " ".join(range_result.get("blockers", [])),
+                                    "contributed":False}
+                            result["projected"]["evidence"]["range"] = range_result
                         else:
                             range_result = None
                         level = data.get("level")
-                        point = None
+                        curve_result = None
                         if level is not None:
                             if type(level) is not int or not 1 <= level <= 1000:
                                 raise ValueError("Level must be an integer from 1 to 1000")
                             link = base.get("curve_links", {}).get("CVT0")
                             if link:
-                                point = curves.exact(link["points"], level)
-                        if point is not None:
-                            stats["curve_point"] = point
-                            # Curve points are available as an estimate, not confirmed final damage.
-                            if base["kind"] == "weapon":
-                                estimated_base = dict(base, stats=dict(base.get("stats", {}), damage=point))
-                                estimate = sim.calculate(estimated_base, mods)
-                                stats["damage_curve_estimate"] = estimate["damage"]
-                        candidate_mods = [{"id":mod["id"], "name":mod["name"],
-                                           "compatibility_status":mod["compatibility_status"],
-                                           "effects_applied":False} for mod in mods
-                                          if mod.get("compatibility_status") == "unverified_candidate"]
-                        self.reply(200, {"stats": stats, "curve_found": point is not None, "partial": True, "range":range_result,
-                                         "provenance":db.provenance(conn), "model_revision":"legacy-sim-1",
-                                         "status":"partial", "unverified_mods":candidate_mods,
-                                         "assumptions":["Catalog effects and runtime conditions are incomplete."]})
+                                point = curves.exact(link.get("points", []), level)
+                                curve_result = {"status":"supported" if point is not None else "missing",
+                                                "reason":"Exact recorded curve point; not asserted as a final stat." if point is not None else "No unique point is recorded for this level.",
+                                                "level":level, "point":point, "form_id":link.get("form_id"),
+                                                "path":link.get("path"), "source":link.get("source"),
+                                                "source_sha256":link.get("source_sha256"), "file_sha256":link.get("sha256")}
+                                if point is not None and base.get("kind") == "weapon":
+                                    estimated_base = dict(base, stats=dict(base.get("stats", {}), damage=point))
+                                    estimate = sim.result(estimated_base, mods)["projected"]["values"].get("damage")
+                                    if estimate is not None:
+                                        curve_result["damage_estimate"] = estimate
+                                        curve_result["damage_estimate_status"] = "partial"
+                            else:
+                                curve_result = {"status":"missing", "reason":"No uniquely resolved CVT0 curve is linked to this base item.", "level":level}
+                            result["projected"]["evidence"]["curve"] = curve_result
+                        result["provenance"] = db.provenance(conn)
+                        result["assumptions"] = ["Catalog effects and runtime conditions are incomplete.",
+                                                  "Catalog snapshot metadata does not verify game build or archive load order."]
+                        self.reply(200, result)
                     elif path == "/api/kind":
                         kind = data["kind"]
                         if kind not in inventory.KINDS:
